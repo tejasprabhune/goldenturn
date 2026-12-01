@@ -93,30 +93,6 @@ import '../styles/pending.css';
     display: none;
   }
 
-  .me-notes:empty {
-    margin: 0;
-  }
-
-  .me-notes {
-    list-style: none;
-    margin: 0.75rem 0 0;
-    padding: 0;
-  }
-
-  .me-notes li {
-    border-bottom: 1px solid var(--rule-soft);
-    padding: 0.6rem 0;
-    font-size: 0.9375rem;
-    line-height: 1.5;
-  }
-
-  .me-note-meta {
-    display: block;
-    font-size: 0.75rem;
-    color: rgba(23, 21, 15, 0.45);
-    margin-top: 0.2rem;
-  }
-
   .me-subs-head {
     display: flex;
     justify-content: space-between;
@@ -168,6 +144,8 @@ import '../styles/pending.css';
     getUser, signOut, listFavorites, listNotes, listTags, listMyRatings,
     isAdmin, NotSignedIn,
   } from '../lib/api';
+  import { makeNoteEditable } from '../lib/noteedit';
+  import { openRoundEditor } from '../lib/roundedit';
   import { formatTime } from '../lib/waveform';
   import { listMySubmissions, getProgress, pendingHref, ago, STATUS_WORD } from '../lib/progress';
   import { followHref } from '../lib/progressview';
@@ -202,8 +180,8 @@ import '../styles/pending.css';
     void renderSubmissions();
 
     try {
-      const [{ favorites }, { notes }, { tags }, { ratings }] = await Promise.all([
-        listFavorites(), listNotes(), listTags(), listMyRatings(),
+      const [{ favorites }, { tags }, { ratings }] = await Promise.all([
+        listFavorites(), listTags(), listMyRatings(), renderNotes(),
       ]);
 
       const favList = document.getElementById('me-favorites')!;
@@ -265,21 +243,33 @@ import '../styles/pending.css';
         tagBox.appendChild(a);
       }
 
-      const noteList = document.getElementById('me-notes')!;
-      noteList.innerHTML = '';
-      document.getElementById('me-notes-empty')!.hidden = notes.length > 0;
-      for (const n of notes) {
-        const li = document.createElement('li');
-        li.textContent = n.body;
-        const meta = document.createElement('a');
-        meta.className = 'me-note-meta';
-        meta.href = `/recordings/${n.slug}?t=${Math.floor(n.at_s)}`;
-        meta.textContent = `${titleCase(n.slug)} at ${formatTime(n.at_s)}`;
-        li.appendChild(meta);
-        noteList.appendChild(li);
-      }
     } catch (e) {
       if (e instanceof NotSignedIn) { body.hidden = true; guest.hidden = false; }
+    }
+  }
+
+  async function renderNotes() {
+    const { notes } = await listNotes();
+    const noteList = document.getElementById('me-notes')!;
+    noteList.innerHTML = '';
+    document.getElementById('me-notes-empty')!.hidden = notes.length > 0;
+    for (const n of notes) {
+      const li = document.createElement('li');
+      const text = document.createElement('span');
+      text.className = 'note-body';
+      text.textContent = n.body;
+      // A general note is stored at -1. It has no moment to jump to, so it
+      // links to the round rather than to a time that does not exist.
+      const general = n.at_s < 0;
+      const meta = document.createElement('a');
+      meta.className = 'me-note-meta';
+      meta.href = general ? `/recordings/${n.slug}` : `/recordings/${n.slug}?t=${Math.floor(n.at_s)}`;
+      meta.textContent = general
+        ? `${titleCase(n.slug)}, general note`
+        : `${titleCase(n.slug)} at ${formatTime(n.at_s)}`;
+      li.append(text, meta);
+      makeNoteEditable(li, text, n, () => { void renderNotes(); });
+      noteList.appendChild(li);
     }
   }
 
@@ -349,6 +339,31 @@ import '../styles/pending.css';
 
       a.append(idx, t, meta);
       li.appendChild(a);
+
+      // What the round says can be corrected by whoever sent it. A removed
+      // round is gone from search, so there is nothing left to correct.
+      if (s.status !== 'removed') {
+        const edit = document.createElement('button');
+        edit.className = 'chip me-sub-edit';
+        edit.type = 'button';
+        edit.textContent = 'Edit';
+        edit.setAttribute('aria-expanded', 'false');
+        edit.setAttribute('aria-label', `Edit ${s.title}`);
+        edit.addEventListener('click', () => {
+          if (edit.getAttribute('aria-expanded') === 'true') {
+            li.querySelector('.sub-edit')?.remove();
+            edit.setAttribute('aria-expanded', 'false');
+            return;
+          }
+          edit.setAttribute('aria-expanded', 'true');
+          void openRoundEditor(li, s.object_id, {
+            onClose: () => edit.setAttribute('aria-expanded', 'false'),
+            onSaved: () => void renderSubmissions(),
+          });
+        });
+        li.classList.add('me-sub-editable');
+        li.appendChild(edit);
+      }
       list.appendChild(li);
     });
   }

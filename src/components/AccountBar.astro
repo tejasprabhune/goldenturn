@@ -169,6 +169,7 @@ const { slug = '' } = Astro.props;
     listTags, setTag, listNotes, addNote, track, NotSignedIn,
   } from '../lib/api';
   import { formatTime } from '../lib/waveform';
+  import { makeNoteEditable } from '../lib/noteedit';
 
   const root = document.querySelector<HTMLElement>('.account');
   if (root) {
@@ -242,8 +243,10 @@ const { slug = '' } = Astro.props;
             if (audio) { audio.currentTime = n.at_s; void audio.play(); }
           });
           const body = document.createElement('span');
+          body.className = 'note-body';
           body.textContent = n.body;
           li.append(at, body);
+          makeNoteEditable(li, body, n, () => { void refreshPersonal(); });
           noteBox.appendChild(li);
         }
       } catch (e) {

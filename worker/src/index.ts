@@ -2632,10 +2632,21 @@ const routes: Record<string, (req: Request, env: Env, url: URL, user: User | nul
     return json({ ok: true, review: 'confirmed' });
   },
 
-  /** The round as search holds it, so the admin editor starts from the truth. */
+  /**
+   * The round as search holds it, so the editor starts from the truth. Open to
+   * the admin and to whoever submitted the round.
+   */
   'GET /recordings/:id': async (_req, env, url, user) => {
-    if (!isAdmin(user)) return json({ error: 'not permitted' }, { status: 403 });
+    // Refused rather than asked to sign in, as it was when only the admin
+    // could reach it: a guest has no round of their own to edit.
+    if (!user) return json({ error: 'not permitted' }, { status: 403 });
     const objectID = url.pathname.split('/')[2];
+    if (!isAdmin(user)) {
+      const own = await env.DB.prepare(
+        `SELECT user_id FROM submissions WHERE object_id = ?1 AND review != 'removed'`
+      ).bind(objectID).first<{ user_id: string | null }>();
+      if (!own || own.user_id !== user.id) return json({ error: 'not permitted' }, { status: 403 });
+    }
     const res = await algolia(env, `${env.ALGOLIA_INDEX}/${objectID}`).catch(() => null);
     if (res?.status === 404) return json({ error: 'no such round' }, { status: 404 });
     if (!res?.ok) return json({ error: `search index refused (${res?.status ?? 'unreachable'})` }, { status: 502 });
@@ -2653,13 +2664,22 @@ const routes: Record<string, (req: Request, env: Env, url: URL, user: User | nul
    * exactly as it was. The link is not editable here either, because a
    * different link is a different recording and would have to be probed and
    * ingested rather than typed over.
+   *
+   * The submitter can make the same corrections as the admin: the mistakes in
+   * a submission are usually theirs, and they notice them first. An edit from
+   * them to a round already confirmed sends it back to the review queue, so
+   * the admin sees what changed after they last looked.
    */
   'PATCH /recordings/:id': async (req, env, url, user) => {
-    if (!isAdmin(user)) return json({ error: 'not permitted' }, { status: 403 });
+    // Refused rather than asked to sign in, as it was when only the admin
+    // could reach it: a guest has no round of their own to edit.
+    if (!user) return json({ error: 'not permitted' }, { status: 403 });
     const objectID = url.pathname.split('/')[2];
     const row = await env.DB.prepare(
-      `SELECT slug, title, review FROM submissions WHERE object_id = ?1`
-    ).bind(objectID).first<{ slug: string; title: string; review: string }>();
+      `SELECT slug, title, review, user_id FROM submissions WHERE object_id = ?1`
+    ).bind(objectID).first<{ slug: string; title: string; review: string; user_id: string | null }>();
+    const admin = isAdmin(user);
+    if (!admin && !(row && row.user_id === user.id)) return json({ error: 'not permitted' }, { status: 403 });
     if (!row) return json({ error: 'no such submission' }, { status: 404 });
     // Search no longer holds it, and a partial update would make a stub
     // record of just the edited fields, which the next build makes a page of.
@@ -2728,23 +2748,26 @@ const routes: Record<string, (req: Request, env: Env, url: URL, user: User | nul
     if (!res?.ok) return json({ error: `search index refused the edit (${res?.status ?? 'unreachable'})` }, { status: 502 });
 
     // The queue reads from D1, so the columns it shows follow the record.
+    const review = !admin && row.review === 'confirmed' ? 'unreviewed' : row.review;
     await env.DB.prepare(
       `UPDATE submissions
           SET title = COALESCE(?1, title),
               year = COALESCE(?2, year),
-              tournament = COALESCE(?3, tournament)
-        WHERE object_id = ?4`
+              tournament = COALESCE(?3, tournament),
+              review = ?4
+        WHERE object_id = ?5`
     ).bind(
       patch.title ?? null,
       has('year') ? (patch.year || null) : null,
       has('tournament') ? (patch.tournament || null) : null,
-      objectID,
+      review, objectID,
     ).run();
 
     const changed = Object.keys(patch).filter(k => k !== 'objectID');
     const rebuilding = await requestRebuild(env, `edited ${row.slug}`);
-    await logEvent(env, 'recording.edited', user!.id, row.slug, { objectID, fields: changed, rebuilding });
-    return json({ ok: true, slug: row.slug, changed, rebuilding });
+    await logEvent(env, 'recording.edited', user.id, row.slug,
+      { objectID, fields: changed, rebuilding, by: admin ? 'admin' : 'submitter' });
+    return json({ ok: true, slug: row.slug, changed, rebuilding, review });
   },
 
   'DELETE /recordings/:id': (req, env, url, user) =>
@@ -3271,6 +3294,32 @@ const routes: Record<string, (req: Request, env: Env, url: URL, user: User | nul
       `INSERT INTO notes (id, user_id, slug, at_s, body, created_at) VALUES (?1,?2,?3,?4,?5,?6)`
     ).bind(nid, user.id, slug, atS, String(body).slice(0, 4000), now()).run();
     return json({ id: nid }, { status: 201 });
+  },
+
+  /** Rewrites a note's text. Its moment in the round stays where it was. */
+  'PATCH /me/notes/:id': async (req, env, url, user) => {
+    if (!user) return json({ error: 'not signed in' }, { status: 401 });
+    const nid = segment(url, 3);
+    const { body } = await bodyOf<any>(req);
+    if (typeof body !== 'string' || !body.trim()) {
+      return json({ error: 'a note needs some text' }, { status: 400 });
+    }
+    // Scoped by owner in the statement itself, so another reader's note id
+    // changes nothing and reads as not found.
+    const res = await env.DB.prepare(
+      `UPDATE notes SET body = ?1 WHERE id = ?2 AND user_id = ?3`
+    ).bind(body.trim().slice(0, 4000), nid, user.id).run();
+    if (!res.meta.changes) return json({ error: 'no such note' }, { status: 404 });
+    return json({ ok: true });
+  },
+
+  'DELETE /me/notes/:id': async (_req, env, url, user) => {
+    if (!user) return json({ error: 'not signed in' }, { status: 401 });
+    const res = await env.DB.prepare(
+      `DELETE FROM notes WHERE id = ?1 AND user_id = ?2`
+    ).bind(segment(url, 3), user.id).run();
+    if (!res.meta.changes) return json({ error: 'no such note' }, { status: 404 });
+    return json({ ok: true });
   },
 
   'GET /me/tags': async (_req, env, _url, user) => {

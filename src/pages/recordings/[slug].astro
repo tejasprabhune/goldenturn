@@ -109,12 +109,19 @@ if (entry.neg) facts.push(['neg', entry.neg]);
       </div>
 
       <div class="rec-head-actions">
+        <!-- Only a round submitted through the site has a submitter to correct
+             it. Shown by the client to that person and the admin. -->
+        {submittedAt(entry.objectID) !== null && (
+          <button class="chip" id="rec-edit" aria-expanded="false" data-object-id={entry.objectID} hidden>Edit round</button>
+        )}
         <button class="chip" id="account-fav" aria-pressed="false" hidden>Save round</button>
         <button class="chip rec-layout-toggle" id="rec-layout-toggle" aria-pressed="true">
           Reading layout
         </button>
       </div>
     </div>
+
+    <div class="shell rec-edit-slot" id="rec-edit-slot"></div>
 
     <div class="shell page-body rec-grid">
       <!--
@@ -231,6 +238,14 @@ if (entry.neg) facts.push(['neg', entry.neg]);
 
   .rec-head-actions [hidden] {
     display: none;
+  }
+
+  .rec-edit-slot:empty {
+    display: none;
+  }
+
+  .rec-edit-slot {
+    margin-bottom: 2rem;
   }
 
   /* One grid for the whole round, so the two layouts are the same content in
@@ -450,7 +465,54 @@ if (entry.neg) facts.push(['neg', entry.neg]);
   import { mountRating } from '../../lib/stars';
   import { getProgress, NoSuchRound, type Progress } from '../../lib/progress';
   import { finished, poller } from '../../lib/progressview';
-  import { getToken } from '../../lib/api';
+  import { getToken, getUser, isAdmin } from '../../lib/api';
+  import { listMySubmissions } from '../../lib/progress';
+  import { openRoundEditor } from '../../lib/roundedit';
+
+  /**
+   * The editor is for whoever submitted the round, and the admin. The button
+   * is only built into a submitted round's page, so every other page skips
+   * the request.
+   */
+  const editBtn = document.getElementById('rec-edit') as HTMLButtonElement | null;
+  const editSlot = document.getElementById('rec-edit-slot');
+  const editID = editBtn?.dataset.objectId ?? '';
+
+  async function showEdit() {
+    if (!editBtn) return;
+    editBtn.hidden = true;
+    if (!getUser()) return;
+    if (isAdmin()) { editBtn.hidden = false; return; }
+    try {
+      const { submissions } = await listMySubmissions();
+      editBtn.hidden = !submissions.some(s => s.object_id === editID && s.status !== 'removed');
+    } catch { /* stays hidden */ }
+  }
+
+  editBtn?.addEventListener('click', () => {
+    if (editBtn.getAttribute('aria-expanded') === 'true') {
+      if (editSlot) editSlot.innerHTML = '';
+      editBtn.setAttribute('aria-expanded', 'false');
+      return;
+    }
+    editBtn.setAttribute('aria-expanded', 'true');
+    if (!editSlot) return;
+    void openRoundEditor(editSlot, editID, {
+      onClose: () => editBtn.setAttribute('aria-expanded', 'false'),
+      // The rest of the page is built ahead of time and follows on the
+      // rebuild; the title is the one thing worth not waiting for.
+      onSaved: fields => {
+        if (!fields.title) return;
+        const h1 = document.querySelector('.rec-title');
+        const crumb = document.querySelector('.crumbs [aria-current="page"]');
+        if (h1) h1.textContent = fields.title;
+        if (crumb) crumb.textContent = fields.title;
+      },
+    });
+  });
+
+  document.addEventListener('gt:signed-in', () => void showEdit());
+  void showEdit();
 
   /*
    * A round still being processed follows its progress record, as the pending
