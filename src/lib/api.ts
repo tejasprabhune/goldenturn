@@ -230,11 +230,16 @@ export function getRoundRecord(objectID: string) {
  * is filed under.
  */
 export function editRecording(objectID: string, fields: Partial<RoundRecord> & { tags?: string[] }) {
-  return call<{ ok: true; slug: string; changed: string[]; rebuilding: boolean }>(
+  return call<{ ok: true; slug: string; changed: string[]; rebuilding: boolean; review: string }>(
     `/recordings/${encodeURIComponent(objectID)}`,
     { method: 'PATCH', body: JSON.stringify(fields) },
     true,
   );
+}
+
+/** The rounds the signed-in reader submitted, which they can correct. */
+export function listMySubmissions() {
+  return call<{ submissions: ReviewedSubmission[] }>('/me/submissions', {}, true);
 }
 
 export function vote(proposalId: string, value: -1 | 0 | 1) {
@@ -320,6 +325,16 @@ export function addNote(slug: string, atS: number, body: string) {
     method: 'POST',
     body: JSON.stringify({ slug, atS, body }),
   }, true);
+}
+
+export function updateNote(noteId: string, body: string) {
+  return call<{ ok: true }>(`/me/notes/${encodeURIComponent(noteId)}`,
+    { method: 'PATCH', body: JSON.stringify({ body }) }, true);
+}
+
+export function deleteNote(noteId: string) {
+  return call<{ ok: true }>(`/me/notes/${encodeURIComponent(noteId)}`,
+    { method: 'DELETE' }, true);
 }
 
 export function listTags() {

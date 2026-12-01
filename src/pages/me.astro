@@ -16,6 +16,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         <p class="me-empty" id="me-favorites-empty" hidden>Nothing saved yet.</p>
       </section>
 
+      <section class="me-block me-block--wide" id="me-submissions-block" hidden>
+        <p class="section-head">Rounds you submitted</p>
+        <ul class="row-list me-submissions" id="me-submissions"></ul>
+      </section>
+
       <section class="me-block me-block--wide">
         <p class="section-head">Rounds you rated</p>
         <ul class="row-list" id="me-ratings"></ul>
@@ -80,30 +85,6 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     display: none;
   }
 
-  .me-notes:empty {
-    margin: 0;
-  }
-
-  .me-notes {
-    list-style: none;
-    margin: 0.75rem 0 0;
-    padding: 0;
-  }
-
-  .me-notes li {
-    border-bottom: 1px solid var(--rule-soft);
-    padding: 0.6rem 0;
-    font-size: 0.9375rem;
-    line-height: 1.5;
-  }
-
-  .me-note-meta {
-    display: block;
-    font-size: 0.75rem;
-    color: rgba(23, 21, 15, 0.45);
-    margin-top: 0.2rem;
-  }
-
   .me-actions {
     margin-top: 3rem;
     display: flex;
@@ -115,8 +96,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 <script>
   import {
     getUser, signOut, listFavorites, listNotes, listTags, listMyRatings,
-    isAdmin, NotSignedIn,
+    listMySubmissions, isAdmin, NotSignedIn, type ReviewedSubmission,
   } from '../lib/api';
+  import { makeNoteEditable } from '../lib/noteedit';
+  import { openRoundEditor } from '../lib/roundedit';
   import { formatTime } from '../lib/waveform';
   import { ownStarsHtml } from '../lib/stars';
 
@@ -147,8 +130,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     if (adminLink) adminLink.hidden = !isAdmin();
 
     try {
-      const [{ favorites }, { notes }, { tags }, { ratings }] = await Promise.all([
-        listFavorites(), listNotes(), listTags(), listMyRatings(),
+      const [{ favorites }, { tags }, { ratings }] = await Promise.all([
+        listFavorites(), listTags(), listMyRatings(),
+        renderNotes(), renderSubmissions(),
       ]);
 
       const favList = document.getElementById('me-favorites')!;
@@ -210,22 +194,98 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         tagBox.appendChild(a);
       }
 
-      const noteList = document.getElementById('me-notes')!;
-      noteList.innerHTML = '';
-      document.getElementById('me-notes-empty')!.hidden = notes.length > 0;
-      for (const n of notes) {
-        const li = document.createElement('li');
-        li.textContent = n.body;
-        const meta = document.createElement('a');
-        meta.className = 'me-note-meta';
-        meta.href = `/recordings/${n.slug}?t=${Math.floor(n.at_s)}`;
-        meta.textContent = `${titleCase(n.slug)} at ${formatTime(n.at_s)}`;
-        li.appendChild(meta);
-        noteList.appendChild(li);
-      }
     } catch (e) {
       if (e instanceof NotSignedIn) { body.hidden = true; guest.hidden = false; }
     }
+  }
+
+  async function renderNotes() {
+    const { notes } = await listNotes();
+    const noteList = document.getElementById('me-notes')!;
+    noteList.innerHTML = '';
+    document.getElementById('me-notes-empty')!.hidden = notes.length > 0;
+    for (const n of notes) {
+      const li = document.createElement('li');
+      const text = document.createElement('span');
+      text.className = 'note-body';
+      text.textContent = n.body;
+      // A general note is stored at -1. It has no moment to jump to, so it
+      // links to the round rather than to a time that does not exist.
+      const general = n.at_s < 0;
+      const meta = document.createElement('a');
+      meta.className = 'me-note-meta';
+      meta.href = general ? `/recordings/${n.slug}` : `/recordings/${n.slug}?t=${Math.floor(n.at_s)}`;
+      meta.textContent = general
+        ? `${titleCase(n.slug)}, general note`
+        : `${titleCase(n.slug)} at ${formatTime(n.at_s)}`;
+      li.append(text, meta);
+      makeNoteEditable(li, text, n, () => { void renderNotes(); });
+      noteList.appendChild(li);
+    }
+  }
+
+  const STAGE: Record<string, string> = {
+    pending: 'audio on its way',
+    ingested: 'live',
+    failed: 'audio could not be pulled',
+  };
+
+  /**
+   * The rounds this reader submitted, each with an editor for what it says.
+   * Hidden for the many accounts that have never submitted one.
+   */
+  async function renderSubmissions() {
+    // A section that cannot load stays hidden rather than taking the rest of
+    // the page down with it.
+    const { submissions } = await listMySubmissions().catch(e => {
+      if (e instanceof NotSignedIn) throw e;
+      return { submissions: [] as ReviewedSubmission[] };
+    });
+    const block = document.getElementById('me-submissions-block')!;
+    const list = document.getElementById('me-submissions')!;
+    block.hidden = submissions.length === 0;
+    list.innerHTML = '';
+    submissions.forEach((s, i) => list.appendChild(submissionRow(s, i)));
+  }
+
+  function submissionRow(s: ReviewedSubmission, i: number) {
+    const li = document.createElement('li');
+    const row = document.createElement('div');
+    row.className = 'row me-sub-row';
+
+    const idx = document.createElement('span');
+    idx.className = 'row-index';
+    idx.textContent = String(i + 1).padStart(2, '0');
+
+    const t = document.createElement('a');
+    t.className = 'row-title me-sub-title';
+    t.href = `/recordings/${s.slug}`;
+    t.textContent = s.title;
+
+    const meta = document.createElement('span');
+    meta.className = 'row-meta me-sub-meta';
+    const facts = document.createElement('span');
+    facts.textContent = [s.year, s.tournament, STAGE[s.status] ?? s.status].filter(Boolean).join(', ');
+    const edit = document.createElement('button');
+    edit.className = 'chip';
+    edit.type = 'button';
+    edit.textContent = 'Edit';
+    edit.setAttribute('aria-expanded', 'false');
+    meta.append(facts, edit);
+
+    edit.addEventListener('click', () => {
+      const open = edit.getAttribute('aria-expanded') === 'true';
+      if (open) { li.querySelector('.sub-edit')?.remove(); edit.setAttribute('aria-expanded', 'false'); return; }
+      edit.setAttribute('aria-expanded', 'true');
+      void openRoundEditor(li, s.object_id, {
+        onClose: () => edit.setAttribute('aria-expanded', 'false'),
+        onSaved: () => void renderSubmissions(),
+      });
+    });
+
+    row.append(idx, t, meta);
+    li.append(row);
+    return li;
   }
 
   document.getElementById('me-signin')?.addEventListener('click', () =>

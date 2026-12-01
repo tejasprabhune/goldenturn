@@ -189,10 +189,10 @@ const PANELS = [
   import {
     adminStats, adminEvents, adminProposals, adminResolve, getUser,
     listSubmissions, confirmRecording, removeRecording,
-    getRoundRecord, editRecording, FieldErrors,
     type AdminStats, type AdminEvent,
   } from '../lib/api';
   import { areaChart, barChart } from '../lib/chart';
+  import { openRoundEditor } from '../lib/roundedit';
   import { renderDiff, renderTimingDiff } from '../lib/diffview';
   import { playClip, stop, onClipChange } from '../lib/clip';
   import { parseSpan, type Span } from '../lib/speeches';
@@ -492,7 +492,10 @@ const PANELS = [
         const open = edit.getAttribute('aria-expanded') === 'true';
         edit.setAttribute('aria-expanded', String(!open));
         if (open) { li.querySelector('.sub-edit')?.remove(); return; }
-        void openEditor(li, s, edit);
+        void openRoundEditor(li, s.object_id, {
+          onClose: () => edit.setAttribute('aria-expanded', 'false'),
+          onSaved: () => void loadPending(),
+        });
       });
       actions.append(edit);
 
@@ -515,165 +518,6 @@ const PANELS = [
       li.append(actions);
       list.appendChild(li);
     }
-  }
-
-  /**
-   * Corrects what a submitted round says.
-   *
-   * Submitters describe a round in their own words, and a title with a typo
-   * in it is a round nobody searching finds. The fields come from the record
-   * itself rather than the queue, because the queue only knows the handful of
-   * columns the database keeps.
-   *
-   * What cannot be edited here: the slug, which is the round's address and the
-   * name its audio is filed under, and the link, because a different link is a
-   * different recording and has to be probed and ingested rather than typed
-   * over.
-   */
-  const EDIT_FIELDS: Array<{ name: string; label: string; kind?: 'select'; options?: Array<[string, string]> }> = [
-    { name: 'title', label: 'Round title' },
-    { name: 'resolution', label: 'Resolution' },
-    { name: 'aff', label: 'Aff' },
-    { name: 'neg', label: 'Neg' },
-    { name: 'tags', label: 'Tags' },
-    { name: 'decision', label: 'Decision' },
-    { name: 'year', label: 'Year' },
-    { name: 'tournament', label: 'Tournament' },
-    { name: 'format', label: 'Format', kind: 'select', options: [['parli', 'parli'], ['policy', 'policy']] },
-    { name: 'level', label: 'Level', kind: 'select', options: [['college', 'college'], ['hs', 'high school']] },
-  ];
-
-  async function openEditor(li: HTMLElement, s: any, edit: HTMLButtonElement) {
-    const form = document.createElement('form');
-    form.className = 'sub-edit';
-    form.innerHTML = '<p class="queue-note">Reading the round.</p>';
-    li.append(form);
-
-    let record: any;
-    try {
-      ({ record } = await getRoundRecord(s.object_id));
-    } catch (err) {
-      form.innerHTML = '';
-      const failed = document.createElement('p');
-      failed.className = 'queue-note';
-      failed.textContent = `Could not read the round: ${(err as Error).message}`;
-      form.append(failed);
-      return;
-    }
-
-    form.innerHTML = '';
-    const grid = document.createElement('div');
-    grid.className = 'sub-edit-grid';
-
-    for (const f of EDIT_FIELDS) {
-      const wrap = document.createElement('label');
-      wrap.className = 'sub-edit-field';
-      const name = document.createElement('span');
-      name.className = 'label label-muted';
-      name.textContent = f.label;
-
-      let input: HTMLInputElement | HTMLSelectElement;
-      if (f.kind === 'select') {
-        input = document.createElement('select');
-        input.className = 'field';
-        for (const [value, text] of f.options!) {
-          const opt = document.createElement('option');
-          opt.value = value;
-          opt.textContent = text;
-          input.append(opt);
-        }
-        input.value = record[f.name] ?? '';
-      } else {
-        input = document.createElement('input');
-        input.type = 'text';
-        input.className = 'field';
-        input.value = f.name === 'tags'
-          ? (record._tags ?? []).join(', ')
-          : (record[f.name] ?? '');
-      }
-      input.name = f.name;
-      // The ones that hold a sentence get the whole row; a resolution or a neg
-      // in a fifth of the width is a field you have to scroll to read.
-      if (['title', 'resolution', 'aff', 'neg', 'tags'].includes(f.name)) {
-        wrap.classList.add('sub-edit-wide');
-      }
-      // The two descriptions are filed in lower case, so the field shows what
-      // will be filed rather than leaving the server to correct it quietly.
-      if (f.name === 'aff' || f.name === 'neg') {
-        input.addEventListener('blur', () => { input.value = input.value.trim().toLowerCase(); });
-      }
-
-      const hint = document.createElement('span');
-      hint.className = 'sub-edit-hint';
-      wrap.append(name, input, hint);
-      grid.append(wrap);
-    }
-
-    const actions = document.createElement('div');
-    actions.className = 'queue-actions';
-    const save = document.createElement('button');
-    save.className = 'chip';
-    save.type = 'submit';
-    save.textContent = 'Save';
-    const cancel = document.createElement('button');
-    cancel.className = 'chip';
-    cancel.type = 'button';
-    cancel.textContent = 'Cancel';
-    cancel.addEventListener('click', () => { form.remove(); edit.setAttribute('aria-expanded', 'false'); });
-    const status = document.createElement('span');
-    status.className = 'label label-muted sub-edit-status';
-    actions.append(save, cancel, status);
-
-    form.append(grid, actions);
-
-    form.addEventListener('submit', async e => {
-      e.preventDefault();
-      form.querySelectorAll<HTMLElement>('.sub-edit-hint').forEach(h => { h.textContent = ''; });
-      status.textContent = '';
-
-      const value = (name: string) =>
-        (form.querySelector(`[name="${name}"]`) as HTMLInputElement).value.trim();
-      const tags = value('tags').split(',').map(t => t.trim()).filter(Boolean);
-
-      save.disabled = true;
-      try {
-        const saved = await editRecording(s.object_id, {
-          title: value('title'),
-          resolution: value('resolution'),
-          aff: value('aff'),
-          neg: value('neg'),
-          decision: value('decision'),
-          year: value('year'),
-          tournament: value('tournament'),
-          format: value('format'),
-          level: value('level'),
-          tags,
-        });
-        // Search has it already. Whether the round's own page has it depends on
-        // a rebuild, so say which of the two happened rather than leaving the
-        // admin to wonder why the page still reads the old way.
-        status.textContent = saved.rebuilding
-          ? 'Saved. The page is rebuilding.'
-          : 'Saved. The page follows on the next deploy.';
-        setTimeout(() => {
-          form.remove();
-          edit.setAttribute('aria-expanded', 'false');
-          void loadPending();
-        }, 1400);
-      } catch (err) {
-        save.disabled = false;
-        if (err instanceof FieldErrors) {
-          for (const [name, message] of Object.entries(err.fields)) {
-            const field = form.querySelector(`[name="${name}"]`);
-            const hint = field?.parentElement?.querySelector('.sub-edit-hint');
-            if (hint) hint.textContent = message;
-          }
-          status.textContent = 'Not saved';
-        } else {
-          status.textContent = (err as Error).message;
-        }
-      }
-    });
   }
 
   function readSpans(p: any): { from: Span; to: Span } | null {
