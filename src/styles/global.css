@@ -880,6 +880,125 @@
     text-decoration: underline;
   }
 
+  /* Wraps so an open editor can take its own line under the time. */
+  .note-list li {
+    flex-wrap: wrap;
+  }
+
+  .note-list .note-body {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .note-body {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  /* Quiet until wanted: a note is read far more often than it is corrected. */
+  .note-tools {
+    display: inline-flex;
+    gap: 0.6rem;
+    flex: none;
+  }
+
+  .note-tools[hidden] {
+    display: none;
+  }
+
+  .note-tool {
+    font-family: 'Neue Montreal', system-ui, sans-serif;
+    font-size: 0.75rem;
+    color: rgba(23, 21, 15, 0.45);
+    background: none;
+    border: 0;
+    padding: 0;
+    cursor: pointer;
+    text-decoration: underline;
+    text-decoration-color: rgba(23, 21, 15, 0.2);
+    text-underline-offset: 3px;
+  }
+
+  .note-tool:hover {
+    color: var(--ink);
+    text-decoration-color: var(--ink);
+  }
+
+  .note-tool[data-armed='true'] {
+    color: var(--diff-del);
+    text-decoration-color: currentColor;
+  }
+
+  .note-edit {
+    flex-basis: 100%;
+    margin: 0.2rem 0 0.3rem;
+  }
+
+  .note-edit-area {
+    width: 100%;
+    resize: vertical;
+    line-height: 1.5;
+  }
+
+  .note-edit .queue-actions {
+    margin-top: 0.4rem;
+  }
+
+  /* The account page's notes, which run across rounds and so name theirs. */
+  .me-notes {
+    list-style: none;
+    margin: 0.75rem 0 0;
+    padding: 0;
+  }
+
+  .me-notes:empty {
+    margin: 0;
+  }
+
+  .me-notes li {
+    border-bottom: 1px solid var(--rule-soft);
+    padding: 0.6rem 0;
+    font-size: 0.9375rem;
+    line-height: 1.5;
+  }
+
+  .me-notes .note-body {
+    display: block;
+  }
+
+  .me-note-meta {
+    font-size: 0.75rem;
+    color: rgba(23, 21, 15, 0.45);
+    margin-right: 0.9rem;
+  }
+
+  .me-notes .note-tools {
+    margin-top: 0.2rem;
+  }
+
+  /* A submitted round's row is a link, so its Edit button sits beside it
+     rather than inside it, and the editor opens on its own line beneath. */
+  .me-sub-editable {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    column-gap: 0.75rem;
+  }
+
+  .me-sub-editable > .row {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .me-sub-editable > .sub-edit {
+    flex-basis: 100%;
+    margin-bottom: 1rem;
+  }
+
+  .sub-edit-fixed {
+    margin: 0.9rem 0 0;
+  }
+
   .chart-wrap {
     position: relative;
   }

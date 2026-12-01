@@ -1827,6 +1827,60 @@ exec "$REAL_NPX" "$@"`);
     });
   }
 
+  section('submitters correcting their own rounds, and everyone their own notes');
+  let mine;
+  await test('the submitter can read and edit their round; another account and a guest cannot', async () => {
+    const sent = await call('POST', '/recordings', { token: ada, body: submission({ title: 'asdf', tournament: 'Edit Open' }) });
+    assert.equal(sent.status, 201);
+    mine = sent.data.objectID;
+    const read = await call('GET', `/recordings/${mine}`, { token: ada });
+    assert.equal(read.status, 200);
+    assert.equal(read.data.record.title, 'asdf');
+    for (const token of [legacy, undefined]) {
+      assert.equal((await call('GET', `/recordings/${mine}`, { token })).status, 403);
+      assert.equal((await call('PATCH', `/recordings/${mine}`, { token, body: { title: 'hijacked' } })).status, 403);
+    }
+    assert.equal(records.get(mine).title, 'asdf', 'nothing reached search');
+  });
+  await test('a submitter\'s edit lands in search, keeps the slug, and sends a confirmed round back for review', async () => {
+    assert.equal((await call('POST', `/recordings/${mine}/confirm`, { token: owner })).status, 200);
+    const slug = records.get(mine).slug;
+    const r = await call('PATCH', `/recordings/${mine}`, { token: ada, body: { title: 'Round 4 - Cal BC vs UOP CP', aff: '  T-Framework ' } });
+    assert.equal(r.status, 200);
+    assert.deepEqual(r.data.changed.sort(), ['aff', 'title']);
+    assert.equal(r.data.review, 'unreviewed');
+    assert.equal(records.get(mine).title, 'Round 4 - Cal BC vs UOP CP');
+    assert.equal(records.get(mine).aff, 't-framework');
+    assert.equal(records.get(mine).slug, slug, 'the address does not move');
+    assert.equal(dispatched.at(-1).client_payload.reason, `edited ${slug}`);
+    const row = (await call('GET', `/admin/submissions/${mine}`, { token: owner })).data.submission;
+    assert.deepEqual({ title: row.title, review: row.review }, { title: 'Round 4 - Cal BC vs UOP CP', review: 'unreviewed' });
+    const bad = await call('PATCH', `/recordings/${mine}`, { token: ada, body: { title: '' } });
+    assert.equal(bad.status, 400);
+    assert.match(bad.data.errors.title, /required/);
+  });
+  await test('an admin\'s edit leaves a confirmed round confirmed', async () => {
+    assert.equal((await call('POST', `/recordings/${mine}/confirm`, { token: owner })).status, 200);
+    const r = await call('PATCH', `/recordings/${mine}`, { token: owner, body: { year: '2025-26' } });
+    assert.equal(r.status, 200);
+    assert.equal(r.data.review, 'confirmed');
+  });
+  await test('a note can be rewritten and deleted by the person who wrote it, and by nobody else', async () => {
+    const made = await call('POST', '/me/notes', { token: ada, body: { slug: 'some-round-abc123', atS: -1, body: 'asdf' } });
+    assert.equal(made.status, 201);
+    const nid = made.data.id;
+    assert.equal((await call('PATCH', `/me/notes/${nid}`, { body: { body: 'x' } })).status, 401);
+    assert.equal((await call('PATCH', `/me/notes/${nid}`, { token: legacy, body: { body: 'hijacked' } })).status, 404);
+    assert.equal((await call('DELETE', `/me/notes/${nid}`, { token: legacy })).status, 404);
+    assert.equal((await call('PATCH', `/me/notes/${nid}`, { token: ada, body: { body: '   ' } })).status, 400);
+    assert.equal((await call('PATCH', `/me/notes/${nid}`, { token: ada, body: { body: '  the real note ' } })).status, 200);
+    const notes = (await call('GET', '/me/notes?slug=some-round-abc123', { token: ada })).data.notes;
+    assert.deepEqual(notes.map(n => [n.body, n.at_s]), [['the real note', -1]], 'the text changed and the moment did not');
+    assert.equal((await call('DELETE', `/me/notes/${nid}`, { token: ada })).status, 200);
+    assert.equal((await call('DELETE', `/me/notes/${nid}`, { token: ada })).status, 404);
+    assert.deepEqual((await call('GET', '/me/notes?slug=some-round-abc123', { token: ada })).data.notes, []);
+  });
+
   section('the rest still stands');
   await test('CORS preflight, unknown routes and the health check are unchanged', async () => {
     const pre = await fetch(`${API}/admin/users`, { method: 'OPTIONS', headers: { Origin: 'https://goldenturn.org' } });
