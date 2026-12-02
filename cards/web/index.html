@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>card search</title>
+<link rel="preload" href="/app.js" as="script" crossorigin>
+<link rel="preconnect" href="/">
+<style>
+@font-face{font-family:'UI Sans';src:url('/fonts/UISans-Regular.woff2') format('woff2');font-weight:400;font-display:swap}
+@font-face{font-family:'UI Sans';src:url('/fonts/UISans-Bold.woff2') format('woff2');font-weight:600 700;font-display:swap}
+:root{--ui:'Helvetica Neue','UI Sans',Helvetica,Arial,sans-serif;--card:Calibri,Carlito,'Helvetica Neue',sans-serif;
+--text:#222;--muted:#666;--faint:#888;--border:#c8c8c8;--divider:#e0e0e0;--faint-line:#ececec;--soft:#f7f7f8;--box:#333;
+--c1:#0891b2;--c2:#d97706;--grid:#dcdcd8;--panel:#fafaf8;--quiet:#5f6368}
+*{box-sizing:border-box}
+html,body{margin:0;background:#fff;height:100%}
+body{font:400 14px/1.45 var(--ui);color:var(--text);letter-spacing:-.01em;font-variant-numeric:tabular-nums;display:flex;flex-direction:column}
+button{font:inherit;color:inherit}
+.top{display:grid;grid-template-columns:200px 1fr auto;gap:24px;align-items:center;padding:14px 28px;border-bottom:1px solid var(--divider)}
+.mark{font-size:17px;color:var(--text);text-decoration:none}
+.q{display:flex;align-items:center;gap:10px;height:40px;padding:0 12px;border:1px solid var(--border);border-radius:6px}
+.q:focus-within{border-color:#888}
+.q input{all:unset;flex:1;font-size:16px}
+.q .hint{color:var(--faint);font-size:13px}
+kbd{font:11px/1 ui-monospace,Menlo,monospace;padding:2px 4px;border:1px solid var(--divider);border-radius:3px;color:var(--muted)}
+.btn{display:inline-flex;align-items:center;gap:8px;height:32px;padding:0 12px;border:1px solid var(--border);border-radius:6px;background:#fff;font-size:14px;white-space:nowrap;cursor:pointer}
+.btn:hover{background:var(--soft)}
+.btn.primary{background:#222;color:#fff;border-color:#222}
+.btn.primary kbd{color:#bbb;border-color:#555}
+.btn.on{background:var(--soft);border-color:#999}
+.count{color:var(--muted)}
+.bar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:10px 28px;border-bottom:1px solid var(--divider)}
+.chip{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border:1px solid var(--border);border-radius:6px;font-size:13px;background:#fff;cursor:pointer}
+.chip.set{background:#222;color:#fff;border-color:#222}
+.chip select,.chip input{all:unset;font-size:13px;color:inherit;max-width:120px}
+.main{display:grid;grid-template-columns:minmax(420px,560px) 1fr;flex:1;min-height:0}
+.results{border-right:1px solid var(--divider);overflow:auto}
+.rhead{display:flex;justify-content:space-between;align-items:center;padding:10px 20px 8px 28px;color:var(--muted);font-size:13px}
+.row{display:block;padding:12px 20px 12px 28px;border-bottom:1px solid var(--faint-line);cursor:pointer}
+.row.focus{background:var(--soft)}
+.where{font-size:13px;color:var(--muted);margin-bottom:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row .tag{font:700 13pt/1.2 var(--card)}
+.row .cite{font:11pt/1.3 var(--card);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:3px}
+.row .cite b{font-size:13pt}
+.row .snip{font:11pt/1.3 var(--card);margin-top:4px;max-height:2.6em;overflow:hidden}
+.row .snip .s{text-decoration:underline}
+.pane{overflow:auto;padding:18px 36px 60px}
+.pane .acts{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:18px}
+.pane .grow{flex:1}
+.seg{display:inline-flex;border:1px solid var(--border);border-radius:6px;overflow:hidden}
+.seg button{all:unset;padding:5px 10px;font-size:13px;color:var(--muted);cursor:pointer}
+.seg button.on{background:#222;color:#fff}
+.empty{color:var(--faint);padding:40px 28px}
+/* card text: CardMirror's default display, with the docx's own run sizes */
+.card,.doc{font:11pt/1.3 var(--card);color:#000;max-width:900px}
+.card .ptag{font-weight:700;font-size:13pt;line-height:1.2;margin:4px 0}
+.card p,.doc p{margin:0}
+.u{text-decoration:underline}
+.e{font-weight:700;text-decoration:underline;border:1pt solid var(--box)}
+.cr{font-weight:700;font-size:13pt}
+.b{font-weight:700}
+.card.read p{display:inline}
+.card.read p::after{content:' '}
+.doc h1{font-size:26pt;line-height:1.2;font-weight:700;text-align:center;border:2.25pt solid var(--box);padding:.5rem 1rem;margin:1.5rem 0 .75rem}
+.doc h2{font-size:22pt;line-height:1.2;font-weight:700;text-align:center;text-decoration:underline double;margin:1.25rem 0 .5rem}
+.doc h3{font-size:16pt;line-height:1.2;font-weight:700;text-align:center;text-decoration:underline;margin:1rem 0 .5rem}
+.doc h4{font-size:13pt;line-height:1.2;font-weight:700;margin:.75rem 0 .25rem}
+.doc .target{background:var(--soft);padding:8px 14px 10px;margin:4px -14px;border-radius:6px}
+.doc .target h4{margin-top:0}
+.docmain{display:grid;grid-template-columns:280px 1fr;flex:1;min-height:0}
+.outline{overflow:auto;border-right:1px solid var(--divider);padding:14px 14px 40px 24px;font-size:13px}
+.outline a{display:block;color:inherit;text-decoration:none;padding:2px 8px;border-radius:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.outline .l1{font-weight:600;margin-top:12px}.outline .l2{padding-left:16px;color:var(--muted)}.outline .l3{padding-left:24px}
+.outline a.here{background:#e8e8e8}
+.crumbs{font-size:13px;color:var(--muted);margin-bottom:4px}
+.ptitle{font-size:22px;margin:0 0 4px;letter-spacing:-.02em}
+/* Data panel: one chart, a legend with totals, ink text, two dashed gridlines */
+.data{margin-top:24px;border-top:1px solid var(--divider);padding-top:18px;max-width:900px}
+.data h3{font:400 15px var(--ui);margin:0 0 10px}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);border:1px solid var(--divider);background:var(--panel);border-radius:6px;margin:0 0 22px}
+.stats div{padding:9px 14px;border-left:1px solid var(--divider)}.stats div:first-child{border-left:0}
+.stats dt{font-size:13px;color:var(--quiet)}.stats dd{margin:0;font-size:20px;line-height:26px}
+.legend{display:flex;gap:20px;list-style:none;margin:0 0 6px;padding:0;font-size:13px}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;vertical-align:-1px}
+.chart{position:relative}.chart svg{display:block;width:100%;height:auto}
+.tip{position:absolute;pointer-events:none;background:#fff;border:1px solid var(--divider);border-radius:6px;padding:6px 9px;font-size:13px;box-shadow:0 2px 8px rgba(0,0,0,.08)}
+.tip i{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:6px}
+table{border-collapse:collapse;width:100%;font-size:14px;margin-top:20px}
+th{font-weight:400;color:var(--quiet);text-align:left;font-size:13px;padding:6px 8px;border-bottom:1px solid var(--divider)}
+td{padding:7px 8px;border-bottom:1px solid var(--faint-line)}td.n,th.n{text-align:right}
+.pill{display:inline-block;margin-left:8px;padding:0 7px;border:1px solid var(--border);border-radius:9px;font-size:12px;color:var(--muted)}
+/* cart */
+.scrim{position:fixed;inset:0;background:rgba(0,0,0,.25)}
+.drawer{position:fixed;top:0;right:0;bottom:0;width:500px;max-width:100%;background:#fff;border-left:1px solid var(--divider);box-shadow:-8px 0 24px rgba(0,0,0,.08);display:flex;flex-direction:column}
+.drawer header{display:flex;align-items:center;justify-content:space-between;padding:16px 22px 8px}
+.drawer .list{flex:1;overflow:auto;padding:0 22px}
+.item{display:grid;grid-template-columns:1fr 18px;gap:10px;padding:9px 0;border-bottom:1px solid var(--faint-line)}
+.item .tag{font:700 13pt/1.2 var(--card)}.item .cite{font:11pt/1.3 var(--card);margin-top:2px}.item .cite b{font-size:13pt}
+.item button{all:unset;color:var(--faint);cursor:pointer}
+.drawer footer{padding:14px 22px 20px;border-top:1px solid var(--divider);display:grid;gap:10px}
+.full{justify-content:center;height:40px;font-size:15px}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<div class="top">
+  <a class="mark" href="/">card search</a>
+  <label class="q"><kbd>/</kbd><input id="q" autocomplete="off" spellcheck="false" placeholder="Search cards" autofocus><span class="hint">NDT-CEDA</span></label>
+  <button class="btn" id="cartbtn">Cart <span class="count" id="cartn">0</span></button>
+</div>
+<div class="bar" id="filters">
+  <button class="chip" data-f="top">Top teams</button>
+  <button class="chip" data-f="elim">Elims</button>
+  <label class="chip">Season <select data-f="season"><option value="">All</option><option value="2026">2026-27</option><option value="2025">2025-26</option></select></label>
+  <label class="chip">Since <input data-f="since" inputmode="numeric" placeholder="year" size="4"></label>
+  <label class="chip">Side <select data-f="side"><option value="">Any</option><option>Aff</option><option>Neg</option></select></label>
+  <label class="chip">School <input data-f="school" placeholder="any" size="10"></label>
+  <label class="chip">Author <input data-f="author" placeholder="any" size="10"></label>
+</div>
+<div class="main" id="main">
+  <div class="results" id="results"><div class="empty">Type to search 85,842 cards from 10,598 NDT-CEDA round docs.</div></div>
+  <div class="pane" id="pane"></div>
+</div>
+<div class="docmain" id="docview" hidden></div>
+<div id="cart" hidden></div>
+<script type="module" src="/app.js"></script>
+</body>
+</html>

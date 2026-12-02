@@ -1,0 +1,281 @@
+//! Query parsing and retrieval.
+//!
+//! Every word of a query must match somewhere (tag, other teams' tags, headings, cite,
+//! underlined text and, for full search, the body), through its stem or a debate shorthand
+//! expansion ("cap" to capitalism, "k" to kritik). While typing, the last word also matches as
+//! a prefix. The text score is multiplied by a prior from who read the card.
+
+use std::collections::HashMap;
+use std::ops::Bound;
+
+use tantivy::collector::TopDocs;
+use tantivy::query::{BooleanQuery, BoostQuery, Occur, Query, RangeQuery, TermQuery};
+use tantivy::schema::{Field, IndexRecordOption};
+use tantivy::tokenizer::TextAnalyzer;
+use tantivy::{DocId, Score, Searcher, SegmentReader, Term};
+
+use crate::schema::{analyzer, tokens, Fields};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Mode {
+    Keystroke,
+    Full,
+}
+
+#[derive(Default, Debug, Clone)]
+pub struct Filters {
+    pub top: bool,
+    pub elim: bool,
+    pub seasons: Vec<u64>,
+    pub since: Option<u64>,
+    pub schools: Vec<String>,
+    pub teams: Vec<String>,
+    pub tournaments: Vec<String>,
+    pub side: Option<String>,
+    pub author: Option<String>,
+    pub event: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Weights {
+    pub tag: f32,
+    pub tags: f32,
+    pub heads: f32,
+    pub cite: f32,
+    pub underlined: f32,
+    pub body: f32,
+    pub prefix: f32,
+    pub alias: f32,
+    pub prior_teams: f32,
+    pub prior_top: f32,
+    pub prior_depth: f32,
+    pub prior_recent: f32,
+}
+
+impl Default for Weights {
+    fn default() -> Self {
+        Weights {
+            tag: 3.0,
+            tags: 1.5,
+            heads: 2.5,
+            cite: 2.5,
+            underlined: 1.0,
+            body: 0.5,
+            prefix: 2.0,
+            alias: 0.9,
+            prior_teams: 0.15,
+            prior_top: 0.12,
+            prior_depth: 0.04,
+            prior_recent: 0.1,
+        }
+    }
+}
+
+/// How many cards by text score are re-ranked.
+const CANDIDATES: usize = 200;
+
+const STOP: &[&str] = &[
+    "a", "an", "the", "of", "and", "or", "to", "in", "on", "for", "is", "it", "by", "at", "be",
+    "as", "with", "from", "that", "this",
+];
+
+#[derive(Clone)]
+pub struct Engine {
+    pub fields: Fields,
+    plain: TextAnalyzer,
+    stem: TextAnalyzer,
+    aliases: HashMap<String, Vec<String>>,
+    pub weights: Weights,
+    pub current_season: u64,
+}
+
+pub struct Hit {
+    pub cid: u64,
+    pub score: f32,
+}
+
+impl Engine {
+    pub fn new(fields: Fields, aliases_txt: &str, current_season: u64) -> Self {
+        let mut stem = analyzer(true);
+        let mut aliases: HashMap<String, Vec<String>> = HashMap::new();
+        for line in aliases_txt.lines() {
+            let line = line.split('#').next().unwrap_or("").trim();
+            if let Some((k, v)) = line.split_once('=') {
+                let alts = tokens(&mut stem, v);
+                for key in k.split(',') {
+                    aliases.entry(key.trim().to_lowercase()).or_default().extend(alts.iter().cloned());
+                }
+            }
+        }
+        Engine {
+            fields,
+            plain: analyzer(false),
+            stem,
+            aliases,
+            weights: Weights::default(),
+            current_season,
+        }
+    }
+
+    fn term(&self, field: Field, text: &str, boost: f32) -> Box<dyn Query> {
+        let q = TermQuery::new(Term::from_field_text(field, text), IndexRecordOption::WithFreqs);
+        Box::new(BoostQuery::new(Box::new(q), boost))
+    }
+
+    /// One query word: its stem in every text field, its expansions a little lower, and
+    /// while it is still being typed, its prefix.
+    fn word(&mut self, word: &str, partial: bool, mode: Mode) -> Box<dyn Query> {
+        let w = self.weights.clone();
+        let f = self.fields;
+        let stems = tokens(&mut self.stem, word);
+        let alts = self.aliases.get(word).cloned().unwrap_or_default();
+        let mut text_fields = vec![
+            (f.tag, w.tag),
+            (f.tags, w.tags),
+            (f.heads, w.heads),
+            (f.underlined, w.underlined),
+        ];
+        if mode == Mode::Full {
+            text_fields.push((f.body, w.body));
+        }
+        let mut should: Vec<(Occur, Box<dyn Query>)> = Vec::new();
+        // A single typed letter is only a prefix; as a whole word it would match nearly everything.
+        if partial && word.chars().count() == 1 {
+            text_fields.clear();
+        }
+        for (field, boost) in &text_fields {
+            for s in &stems {
+                should.push((Occur::Should, self.term(*field, s, *boost)));
+            }
+            for a in &alts {
+                should.push((Occur::Should, self.term(*field, a, boost * w.alias)));
+            }
+        }
+        should.push((Occur::Should, self.term(f.cite, word, w.cite)));
+        if partial {
+            should.push((Occur::Should, self.term(f.pfx, word, w.prefix)));
+        }
+        Box::new(BooleanQuery::new(should))
+    }
+
+    fn filters(&self, fl: &Filters) -> Vec<(Occur, Box<dyn Query>)> {
+        let f = self.fields;
+        let mut out: Vec<(Occur, Box<dyn Query>)> = Vec::new();
+        let basic = |t: Term| -> Box<dyn Query> { Box::new(TermQuery::new(t, IndexRecordOption::Basic)) };
+        let any_of = |field: Field, vals: &[String]| -> Box<dyn Query> {
+            Box::new(BooleanQuery::new(
+                vals.iter()
+                    .map(|v| (Occur::Should, basic(Term::from_field_text(field, &v.to_lowercase()))))
+                    .collect(),
+            ))
+        };
+        if fl.top {
+            out.push((Occur::Must, basic(Term::from_field_u64(f.top, 1))));
+        }
+        if fl.elim {
+            out.push((Occur::Must, basic(Term::from_field_u64(f.elim, 1))));
+        }
+        if !fl.seasons.is_empty() {
+            out.push((
+                Occur::Must,
+                Box::new(BooleanQuery::new(
+                    fl.seasons.iter().map(|s| (Occur::Should, basic(Term::from_field_u64(f.season, *s)))).collect(),
+                )),
+            ));
+        }
+        if let Some(y) = fl.since {
+            out.push((
+                Occur::Must,
+                Box::new(RangeQuery::new(
+                    Bound::Included(Term::from_field_u64(f.year, y)),
+                    Bound::Unbounded,
+                )),
+            ));
+        }
+        for (field, vals) in [(f.school, &fl.schools), (f.team, &fl.teams), (f.tournament, &fl.tournaments)] {
+            if !vals.is_empty() {
+                out.push((Occur::Must, any_of(field, vals)));
+            }
+        }
+        for (field, val) in [(f.side, &fl.side), (f.author, &fl.author), (f.event, &fl.event)] {
+            if let Some(v) = val {
+                out.push((Occur::Must, basic(Term::from_field_text(field, &v.to_lowercase()))));
+            }
+        }
+        out
+    }
+
+    pub fn query(&mut self, q: &str, mode: Mode, fl: &Filters, all_words: bool) -> Option<Box<dyn Query>> {
+        let words = tokens(&mut self.plain, q);
+        if words.is_empty() {
+            return None;
+        }
+        let typing = mode == Mode::Keystroke && !q.ends_with(char::is_whitespace);
+        let only_stop = words.iter().all(|w| STOP.contains(&w.as_str()));
+        let mut clauses = self.filters(fl);
+        let n = words.len();
+        for (i, w) in words.iter().enumerate() {
+            let partial = typing && i == n - 1;
+            // Stopwords add nothing but long posting lists, unless they are all there is.
+            if STOP.contains(&w.as_str()) && !only_stop && !partial {
+                continue;
+            }
+            let occur = if all_words { Occur::Must } else { Occur::Should };
+            clauses.push((occur, self.word(w, partial, mode)));
+        }
+        Some(Box::new(BooleanQuery::new(clauses)))
+    }
+
+    /// The prior a card's text score is multiplied by: more teams, top teams, deeper elims
+    /// and the current season all raise it a little.
+    fn prior_fn(&self) -> impl Fn(&SegmentReader) -> Box<dyn Fn(DocId, Score) -> Score> + Send + Sync + Clone {
+        let w = self.weights.clone();
+        let current = self.current_season;
+        move |seg: &SegmentReader| {
+            let ff = seg.fast_fields();
+            let col = |n: &str| ff.u64(n).expect(n).first_or_default_col(0);
+            let (teams, top, depth, last) = (col("n_teams"), col("top_teams"), col("max_depth"), col("last_season"));
+            let w = w.clone();
+            Box::new(move |doc: DocId, score: Score| {
+                let prior = 1.0
+                    + w.prior_teams * (teams.get_val(doc) as f32).ln_1p()
+                    + w.prior_top * (top.get_val(doc).min(4) as f32)
+                    + w.prior_depth * depth.get_val(doc) as f32
+                    + if last.get_val(doc) >= current { w.prior_recent } else { 0.0 };
+                score * prior
+            })
+        }
+    }
+
+    pub fn search(&mut self, searcher: &Searcher, q: &str, mode: Mode, fl: &Filters, limit: usize) -> tantivy::Result<Vec<Hit>> {
+        let mut hits = self.run(searcher, q, mode, fl, limit, true)?;
+        // Too few with every word required: fill in with cards that match most words.
+        if hits.len() < limit / 2 && tokens(&mut self.plain, q).len() > 1 {
+            let seen: std::collections::HashSet<u64> = hits.iter().map(|h| h.cid).collect();
+            let more = self.run(searcher, q, mode, fl, limit, false)?;
+            hits.extend(more.into_iter().filter(|h| !seen.contains(&h.cid)).take(limit - hits.len()));
+        }
+        Ok(hits)
+    }
+
+    fn run(&mut self, searcher: &Searcher, q: &str, mode: Mode, fl: &Filters, limit: usize, all: bool) -> tantivy::Result<Vec<Hit>> {
+        let Some(query) = self.query(q, mode, fl, all) else { return Ok(vec![]) };
+        // Candidates by text score alone, which lets the index skip whole blocks, then the
+        // prior re-ranks them. The learned ranker slots in at the same place.
+        let top = searcher.search(&*query, &TopDocs::with_limit(CANDIDATES.max(limit)))?;
+        let prior = self.prior_fn();
+        let mut segs: HashMap<u32, (Box<dyn Fn(DocId, Score) -> Score>, tantivy::columnar::Column<u64>)> = HashMap::new();
+        let mut out = Vec::with_capacity(top.len());
+        for (score, addr) in top {
+            if !segs.contains_key(&addr.segment_ord) {
+                let seg = searcher.segment_reader(addr.segment_ord);
+                segs.insert(addr.segment_ord, (prior(seg), seg.fast_fields().u64("cid")?));
+            }
+            let (f, cid) = &segs[&addr.segment_ord];
+            out.push(Hit { cid: cid.first(addr.doc_id).unwrap_or(0), score: f(addr.doc_id, score) });
+        }
+        out.sort_by(|a, b| b.score.total_cmp(&a.score));
+        out.truncate(limit);
+        Ok(out)
+    }
+}

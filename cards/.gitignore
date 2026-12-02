@@ -1,0 +1,6 @@
+mocks/out/
+__pycache__/
+*.zip
+/data/
+target/
+node_modules/
