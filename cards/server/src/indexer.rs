@@ -28,6 +28,10 @@ struct Agg {
     teams: BTreeSet<String>,
     tournaments: BTreeSet<String>,
     sides: BTreeSet<String>,
+    n: u64,
+    neg: u64,
+    answer: u64,
+    aff_speech: u64,
 }
 
 pub fn inflate(blob: &[u8]) -> Result<Value> {
@@ -86,6 +90,10 @@ pub fn run(db: &Path, out: &Path) -> Result<()> {
 
     // Every reading, gathered per cluster.
     let mut aggs: HashMap<i64, Agg> = HashMap::new();
+    // Where a reading was filed says what it is for: under "AT:" or "A2" it answers something;
+    // in a 1AC, 2AC, 1AR or 2AR it is the aff's.
+    let answer_rx = regex::Regex::new(r"(?i)(^|[\s>(\-])(at|a2|a/t)\s*[:\-–]|\banswers?\b|\bA2\b")?;
+    let aff_rx = regex::Regex::new(r"(?i)\b(1ac|2ac|1ar|2ar)\b")?;
     {
         let mut st = conn.prepare(
             "SELECT c.cluster_id, c.tag, c.pocket, c.hat, c.block, d.season, d.event, d.school,
@@ -96,6 +104,11 @@ pub fn run(db: &Path, out: &Path) -> Result<()> {
         while let Some(r) = rows.next()? {
             let a = aggs.entry(r.get(0)?).or_default();
             let tag: String = r.get(1)?;
+            let path: String = (2..5).map(|i| r.get::<_, Option<String>>(i).ok().flatten().unwrap_or_default()).collect::<Vec<_>>().join(" > ");
+            a.n += 1;
+            a.neg += (r.get::<_, Option<String>>(10)?.as_deref() == Some("Neg")) as u64;
+            a.answer += answer_rx.is_match(&path) as u64;
+            a.aff_speech += aff_rx.is_match(&path) as u64;
             if a.tags.len() < 24 {
                 a.tags.insert(tag);
             }
@@ -181,6 +194,10 @@ pub fn run(db: &Path, out: &Path) -> Result<()> {
             f.n_teams => r.get::<_, i64>(1)? as u64,
             f.top_teams => r.get::<_, i64>(2)? as u64,
             f.max_depth => r.get::<_, i64>(3)? as u64,
+            f.n_readings => agg.n,
+            f.neg_share => agg.neg * 100 / agg.n.max(1),
+            f.answer_share => agg.answer * 100 / agg.n.max(1),
+            f.aff_speech_share => agg.aff_speech * 100 / agg.n.max(1),
         );
         if let Some(a) = &author {
             d.add_text(f.author, a.to_lowercase());

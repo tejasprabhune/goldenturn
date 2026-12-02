@@ -37,6 +37,10 @@ pub struct Fields {
     pub n_teams: Field,
     pub top_teams: Field,
     pub max_depth: Field,
+    pub n_readings: Field,
+    pub neg_share: Field,
+    pub answer_share: Field,
+    pub aff_speech_share: Field,
 }
 
 fn text(tokenizer: &str, positions: bool) -> TextOptions {
@@ -71,6 +75,10 @@ pub fn build() -> (Schema, Fields) {
         n_teams: s.add_u64_field("n_teams", num()),
         top_teams: s.add_u64_field("top_teams", num()),
         max_depth: s.add_u64_field("max_depth", num()),
+        n_readings: s.add_u64_field("n_readings", num()),
+        neg_share: s.add_u64_field("neg_share", num()),
+        answer_share: s.add_u64_field("answer_share", num()),
+        aff_speech_share: s.add_u64_field("aff_speech_share", num()),
     };
     (s.build(), f)
 }
@@ -117,6 +125,10 @@ pub fn fields_of(schema: &Schema) -> Fields {
         n_teams: g("n_teams"),
         top_teams: g("top_teams"),
         max_depth: g("max_depth"),
+        n_readings: g("n_readings"),
+        neg_share: g("neg_share"),
+        answer_share: g("answer_share"),
+        aff_speech_share: g("aff_speech_share"),
     }
 }
 

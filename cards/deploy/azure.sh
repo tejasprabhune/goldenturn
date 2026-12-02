@@ -35,7 +35,7 @@ app)
     else
       az containerapp create -g "$RG" -n "$app" --environment "$env" --image "$server/cardsearch:$TAG" \
         --registry-server "$server" --registry-username "$user" --registry-password "$pass" \
-        --ingress external --target-port 8080 --transport http2 \
+        --ingress external --target-port 8080 --transport http \
         --cpu 1 --memory 2Gi --min-replicas 1 --max-replicas 5 >/dev/null
     fi
     echo "$region: https://$(az containerapp show -g "$RG" -n "$app" --query properties.configuration.ingress.fqdn -o tsv)"

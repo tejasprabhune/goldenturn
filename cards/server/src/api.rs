@@ -69,7 +69,21 @@ pub fn load(db: PathBuf, index_dir: PathBuf) -> Result<App> {
     let mut p = Vec::with_capacity(previews.len() + 1);
     p.push(None); // cluster ids start at 1
     p.extend(previews);
-    Ok(App { cache: Default::default(), reader, engine: Engine::new(fields, &aliases, current), previews: p, db })
+    let mut engine = Engine::new(fields, &aliases, current);
+    // Learned rankers, if trained: models/ranker-full.txt and models/ranker-keystroke.txt.
+    let models = std::env::var("CARDSEARCH_MODELS").unwrap_or_else(|_| "server/models".into());
+    for (i, name) in ["full", "keystroke"].iter().enumerate() {
+        let path = std::path::Path::new(&models).join(format!("ranker-{name}.txt"));
+        if let Ok(text) = std::fs::read_to_string(&path) {
+            let m = crate::ranker::Model::parse(&text)?;
+            eprintln!("ranker {name}: {} features", m.n_features);
+            engine.models[i] = Some(Arc::new(m));
+        }
+    }
+    if std::env::var("CARDSEARCH_NO_RANKER").is_ok() {
+        engine.models = [None, None];
+    }
+    Ok(App { cache: Default::default(), reader, engine, previews: p, db })
 }
 
 fn filters(q: &HashMap<String, String>) -> Filters {
@@ -98,7 +112,7 @@ pub fn run_search(app: &App, q: &str, mode: Mode, fl: &Filters, limit: usize) ->
     let hits = ENGINE.with(|e| {
         let mut e = e.borrow_mut();
         let eng = e.get_or_insert_with(|| app.engine.clone());
-        eng.search(&searcher, q, mode, fl, limit)
+        eng.search(&searcher, q, mode, fl, limit, true)
     })?;
     let mut body = String::with_capacity(hits.len() * 900 + 64);
     body.push_str("{\"hits\":[");
@@ -236,6 +250,23 @@ pub fn card_json(db: &PathBuf, cid: i64) -> rusqlite::Result<Option<Value>> {
     })
 }
 
+/// Offline only (labels and training): candidates with their feature vectors.
+async fn features(State(app): State<Arc<App>>, Query(q): Query<HashMap<String, String>>) -> Response {
+    let text = q.get("q").cloned().unwrap_or_default();
+    let mode = if q.get("mode").is_some_and(|m| m == "full") { Mode::Full } else { Mode::Keystroke };
+    let limit = q.get("limit").and_then(|l| l.parse().ok()).unwrap_or(50usize).min(200);
+    let searcher = app.reader.searcher();
+    let r = ENGINE.with(|e| {
+        let mut e = e.borrow_mut();
+        let eng = e.get_or_insert_with(|| app.engine.clone());
+        crate::features::features(eng, &searcher, &text, mode, &filters(&q), limit)
+    });
+    match r {
+        Ok(rows) => json_response(json!({"names": crate::features::NAMES, "rows": rows}).to_string(), 0),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    }
+}
+
 async fn card(State(app): State<Arc<App>>, Path(cid): Path<i64>) -> Response {
     let t0 = Instant::now();
     match card_json(&app.db, cid) {
@@ -276,6 +307,7 @@ pub async fn serve(db: PathBuf, index_dir: PathBuf, port: u16) -> Result<()> {
         .route("/api/search", get(full))
         .route("/api/card/{id}", get(card))
         .route("/api/doc/{id}", get(doc))
+        .route("/api/features", get(features))
         .fallback_service(tower_http::services::ServeDir::new(web))
         .layer(tower_http::compression::CompressionLayer::new())
         .with_state(app);

@@ -84,16 +84,21 @@ const STOP: &[&str] = &[
 #[derive(Clone)]
 pub struct Engine {
     pub fields: Fields,
-    plain: TextAnalyzer,
-    stem: TextAnalyzer,
-    aliases: HashMap<String, Vec<String>>,
+    pub(crate) plain: TextAnalyzer,
+    pub(crate) stem: TextAnalyzer,
+    pub(crate) aliases: HashMap<String, Vec<String>>,
     pub weights: Weights,
     pub current_season: u64,
+    /// Learned rankers for full search and for typing, when trained models are present.
+    pub models: [Option<std::sync::Arc<crate::ranker::Model>>; 2],
 }
 
 pub struct Hit {
     pub cid: u64,
     pub score: f32,
+    /// The text score before the prior, and where the card sits in the index.
+    pub text: f32,
+    pub addr: tantivy::DocAddress,
 }
 
 impl Engine {
@@ -116,6 +121,7 @@ impl Engine {
             aliases,
             weights: Weights::default(),
             current_season,
+            models: [None, None],
         }
     }
 
@@ -272,18 +278,31 @@ impl Engine {
         }
     }
 
-    pub fn search(&mut self, searcher: &Searcher, q: &str, mode: Mode, fl: &Filters, limit: usize) -> tantivy::Result<Vec<Hit>> {
-        let mut hits = self.run(searcher, q, mode, fl, limit, true)?;
+    /// The top `limit` cards. With `rerank` and a trained model for the mode, the model re-orders
+    /// the candidate pool it was trained on (the first `pool_size` by text score and prior).
+    pub fn search(&mut self, searcher: &Searcher, q: &str, mode: Mode, fl: &Filters, limit: usize, rerank: bool) -> tantivy::Result<Vec<Hit>> {
+        let model = if rerank { self.models[(mode == Mode::Keystroke) as usize].clone() } else { None };
+        let want = if model.is_some() { limit.max(crate::features::pool_size(mode)) } else { limit };
+        let mut hits = self.run(searcher, q, mode, fl, want, true)?;
         // Too few with every word required: fill in with cards that match most words.
-        if hits.len() < limit / 2 && tokens(&mut self.plain, q).len() > 1 {
+        if hits.len() < want / 2 && tokens(&mut self.plain, q).len() > 1 {
             let seen: std::collections::HashSet<u64> = hits.iter().map(|h| h.cid).collect();
-            let more = self.run(searcher, q, mode, fl, limit, false)?;
-            hits.extend(more.into_iter().filter(|h| !seen.contains(&h.cid)).take(limit - hits.len()));
+            let more = self.run(searcher, q, mode, fl, want, false)?;
+            hits.extend(more.into_iter().filter(|h| !seen.contains(&h.cid)).take(want - hits.len()));
         }
+        if let Some(m) = model {
+            hits.truncate(crate::features::pool_size(mode));
+            let v = crate::features::vectors(self, searcher, q, &hits)?;
+            for (h, x) in hits.iter_mut().zip(&v) {
+                h.score = m.predict(x);
+            }
+            hits.sort_by(|a, b| b.score.total_cmp(&a.score));
+        }
+        hits.truncate(limit);
         Ok(hits)
     }
 
-    fn run(&mut self, searcher: &Searcher, q: &str, mode: Mode, fl: &Filters, limit: usize, all: bool) -> tantivy::Result<Vec<Hit>> {
+    pub(crate) fn run(&mut self, searcher: &Searcher, q: &str, mode: Mode, fl: &Filters, limit: usize, all: bool) -> tantivy::Result<Vec<Hit>> {
         let Some(query) = self.query(q, mode, fl, all) else { return Ok(vec![]) };
         // Candidates by text score alone, which lets the index skip whole blocks, then the
         // prior re-ranks them. The learned ranker slots in at the same place.
@@ -297,7 +316,7 @@ impl Engine {
                 segs.insert(addr.segment_ord, (prior(seg), seg.fast_fields().u64("cid")?));
             }
             let (f, cid) = &segs[&addr.segment_ord];
-            out.push(Hit { cid: cid.first(addr.doc_id).unwrap_or(0), score: f(addr.doc_id, score) });
+            out.push(Hit { cid: cid.first(addr.doc_id).unwrap_or(0), score: f(addr.doc_id, score), text: score, addr });
         }
         out.sort_by(|a, b| b.score.total_cmp(&a.score));
         out.truncate(limit);

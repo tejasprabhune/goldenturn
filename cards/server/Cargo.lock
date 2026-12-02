@@ -194,6 +194,7 @@ dependencies = [
  "anyhow",
  "axum",
  "flate2",
+ "regex",
  "rusqlite",
  "serde",
  "serde_json",

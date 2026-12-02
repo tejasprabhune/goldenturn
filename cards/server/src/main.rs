@@ -5,7 +5,9 @@
 //!   cardsearch query --db data/cards.db --index data/index "cap k"
 
 mod api;
+mod features;
 mod indexer;
+mod ranker;
 mod schema;
 mod search;
 
