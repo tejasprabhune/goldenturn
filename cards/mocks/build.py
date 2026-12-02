@@ -42,15 +42,15 @@ kbd{font:11px/1 ui-monospace,Menlo,monospace;padding:2px 4px;border:1px solid va
 .main{display:grid;grid-template-columns:560px 1fr;min-height:calc(100vh - 120px)}
 .results{border-right:1px solid var(--divider)}
 .rhead{display:flex;justify-content:space-between;align-items:center;padding:10px 20px 8px 28px;color:var(--muted);font-size:13px}
-.row{display:block;padding:12px 20px 12px 26px;border-left:2px solid transparent;border-bottom:1px solid var(--faint-line)}
-.row.focus{background:var(--soft);border-left-color:#222}
+.row{display:block;padding:12px 20px 12px 28px;border-bottom:1px solid var(--faint-line)}
+.row.focus{background:var(--soft)}
 .where{display:flex;gap:12px;align-items:baseline;margin-bottom:2px;font-size:13px;color:var(--muted)}
 .where .arg{color:var(--text)}
 .where .sp{margin-left:auto}
 .row .tag{font:700 13pt/1.2 var(--card)}
 .row .cite{font:11pt/1.3 var(--card);color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:3px}
 .row .cite b{font-size:13pt}
-.row .snip{font:11pt/1.35 var(--card);margin-top:4px;max-height:2.7em;overflow:hidden;text-decoration:underline;text-decoration-thickness:1px}
+.row .snip{font:11pt/1.3 var(--card);margin-top:4px;max-height:2.7em;overflow:hidden;text-decoration:underline;text-decoration-thickness:1px}
 .row .snip mark{background:#00ffff;color:#000}
 .pane{padding:18px 36px 60px;max-width:900px}
 .pane .acts{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:18px}
@@ -97,7 +97,7 @@ td.n,th.n{text-align:right}
 .outline .h1{font-weight:600;margin:14px 0 3px}
 .outline .h2{color:var(--muted);margin:2px 0 2px 10px}
 .outline .h3{margin:1px 0 1px 10px;padding:2px 8px;border-radius:4px}
-.outline .h3.here{background:var(--soft);box-shadow:inset 2px 0 0 #222}
+.outline .h3.here{background:#e8e8e8}
 .outline .h3 small{color:var(--faint);margin-left:6px}
 .docpane{padding:16px 44px 80px;max-width:960px}
 .crumbs{font-size:13px;color:var(--muted);margin-bottom:4px}
@@ -108,8 +108,8 @@ td.n,th.n{text-align:right}
 .doc h3{font-size:16pt;line-height:1.2;font-weight:700;text-align:center;text-decoration:underline;margin:1rem 0 .5rem}
 .doc h4{font-size:13pt;line-height:1.2;font-weight:700;margin:.75rem 0 .25rem}
 .doc p{margin:0}
-.doc .dcard{padding-left:12px;border-left:3px solid transparent;margin-left:-15px}
-.doc .dcard.target{border-left-color:#222}
+.doc .dcard{padding:2px 12px;margin:0 -12px;border-radius:4px}
+.doc .dcard.target{background:var(--soft)}
 .doc .dcard.closed .ccite{color:var(--muted)}
 .doc .dcard.closed .ccite b{color:#000;font-size:13pt}
 /* cart */
@@ -118,7 +118,7 @@ td.n,th.n{text-align:right}
 .drawer header{display:flex;align-items:center;justify-content:space-between;padding:16px 22px 8px}
 .drawer .list{flex:1;overflow:auto;padding:0 22px}
 .group{margin:14px 0 4px;display:flex;justify-content:space-between;align-items:baseline}
-.item{display:grid;grid-template-columns:16px 1fr 18px;gap:10px;padding:9px 0;border-bottom:1px solid var(--faint-line);align-items:start}
+.item{display:grid;grid-template-columns:1fr 18px;gap:10px;padding:9px 0;border-bottom:1px solid var(--faint-line);align-items:start}
 .grip{color:var(--faint);font-size:13px;line-height:18px;letter-spacing:-2px}
 .item .tag{font:700 13pt/1.2 var(--card)}
 .item .cite{font:11pt/1.3 var(--card);margin-top:2px}
@@ -135,7 +135,7 @@ def esc(s):
 
 
 def run_html(r):
-    text, u, e, c, hl = r
+    text, u, e, c, hl, size = r
     cls = []
     if c:
         cls.append("cr")
@@ -146,7 +146,8 @@ def run_html(r):
     if hl:
         cls.append({"yellow": "hl-y", "green": "hl-g"}.get(hl, "hl"))
     t = esc(text)
-    return f'<span class="{" ".join(cls)}">{t}</span>' if cls else t
+    style = f' style="font-size:{size:g}pt"' if size and not c else ""
+    return f'<span class="{" ".join(cls)}"{style}>{t}</span>' if cls or style else t
 
 
 def merged(runs):
@@ -246,7 +247,7 @@ def result_rows(focus=0):
     for i, c in enumerate(CARDS):
         head, rest = cite_parts(c["cite"])[0], cite_rest(c["cite"])
         rows.append(f"""<div class="row{' focus' if i == focus else ''}">
-<div class="where"><span class="arg">{esc(c['concept'])}</span><span class="role">{esc(c['role'])}</span><span class="sp">{esc(c['speech'])}</span></div>
+<div class="where">{esc(c['path'])}</div>
 <div class="tag">{esc(c['tag'])}</div>
 <div class="cite"><b>{esc(head)}</b> {esc(rest)}</div>
 <div class="snip">{snippet(c)}</div></div>""")
@@ -267,7 +268,7 @@ def card_pane(c, data=False, read=False):
 <span class="btn{' on' if data else ''}">Data</span>
 <span class="grow"></span>
 <span class="seg"><span class="{'' if read else 'on'}">Full</span><span class="{'on' if read else ''}">Read</span></span></div>"""
-    where = f'<div class="where"><span class="arg">{esc(c["concept"])}</span><span class="role">{esc(c["role"])}</span><span class="sp">{esc(c["speech"])}</span></div>'
+    where = f'<div class="where">{esc(c["path"])}</div>'
     out = f"""<div class="pane">{acts}<div class="card">{where}
 <div class="ptag">{esc(c['tag'])}</div>
 <div class="pcite">{full}</div>
@@ -370,10 +371,10 @@ def document_page():
             target_i = i
     for i, (k, v) in enumerate(blocks):
         if k in ("h1", "h2"):
-            items.append((k, speech_of(v) if k == "h1" else v, None, None))
+            items.append((k, v, None, None))
         elif k == "h3":
             nxt = next((b[1] for b in blocks[i + 1:i + 2] if b[0] == "h4"), None)
-            items.append(("h3", *outline_name(v, nxt), i))
+            items.append(("h3", v, "", i))
     out_html, cur_h3 = [], None
     for i, (k, v) in enumerate(blocks):
         if k == "h3" and i < target_i:
@@ -420,38 +421,28 @@ def document_page():
 <span class="btn primary">Add card to cart <kbd>a</kbd></span><span class="btn">Download card <kbd>d</kbd></span>
 <span class="btn">Download document <kbd>&#8679;D</kbd></span><span class="btn">Open in CardMirror</span></div>
 <p class="ptitle">Emory GaSo, Neg, Kentucky quarters</p>
-<div class="crumbs">2025-26 &nbsp; NDT-CEDA &nbsp; <code>{esc(name)}</code></div>
-<div class="crumbs">1NC &rsaquo; Off &rsaquo; Capitalism K &nbsp; <code>Wiki---Kentucky---Quarters &rsaquo; OFF &rsaquo; 1NC</code></div>
+<div class="crumbs">2025-26 &nbsp; NDT-CEDA &nbsp; {esc(name)}</div>
+<div class="crumbs">Wiki---Kentucky---Quarters &rsaquo; OFF &rsaquo; 1NC</div>
 <div class="doc">{''.join(doc)}</div></div></div>"""
     return page("Emory GaSo, Kentucky quarters", body)
 
 
 def cart_page():
     extra = [
-        ("Extinction", "Avoiding extinction is the priority", "Stevens 18", "Senior Lecturer in Global Security, King's College London"),
-        ("Extinction", "Disease doesn't cause extinction.", "Ord 20", "Senior Research Fellow in Philosophy, Oxford"),
+        ("Avoiding extinction is the priority", "Stevens 18", "Senior Lecturer in Global Security, King's College London"),
+        ("Disease doesn't cause extinction.", "Ord 20", "Senior Research Fellow in Philosophy, Oxford"),
     ]
-    groups = {}
-    for c in CARDS[:3]:
-        h, r = cite_parts(c["cite"])[0], cite_rest(c["cite"])
-        groups.setdefault(c["concept"], []).append((c["tag"], h, r))
-    for g, t, h, r in extra:
-        groups.setdefault(g, []).append((t, h, r))
-    lst = []
-    for g, items in groups.items():
-        lst.append(f'<div class="group"><span class="label">{esc(g)}</span><span style="font-size:12px;color:var(--faint)">{len(items)}</span></div>')
-        for t, h, r in items:
-            lst.append(f"""<div class="item"><span class="grip">&#8942;&#8942;</span><div><div class="tag">{esc(t)}</div>
-<div class="cite"><b >{esc(h)}</b> {esc(r[:80])}</div></div><span class="rm">&times;</span></div>""")
+    items = [(c["tag"], cite_parts(c["cite"])[0], cite_rest(c["cite"])) for c in CARDS[:3]] + extra
+    lst = "".join(
+        f"""<div class="item"><div><div class="tag">{esc(t)}</div>
+<div class="cite"><b>{esc(h)}</b> {esc(r[:90])}</div></div><span class="rm" title="Remove">&times;</span></div>"""
+        for t, h, r in items)
     body = search_page().split("<body>")[1].split("</body>")[0]
     body += f"""<div class="scrim"></div><aside class="drawer"><header><p class="ptitle">Cart</p>
 <span class="btn">Close <kbd>esc</kbd></span></header>
-<div class="list">{''.join(lst)}</div>
-<footer><div class="line"><span style="font-size:13px;color:var(--muted)">Headings</span>
-<span class="seg"><span class="on">By argument</span><span>As added</span><span>None</span></span></div>
-<div class="line"><span style="font-size:13px;color:var(--muted)">Cites</span>
-<span class="seg"><span class="on">Full</span><span>Author and year</span></span></div>
-<span class="btn primary full">Download 5 cards, .docx</span></footer></aside>"""
+<div class="list">{lst}</div>
+<footer><span class="btn primary full">Download {len(items)} cards</span>
+<span class="btn full">Clear cart</span></footer></aside>"""
     return page("Cart, card search", body)
 
 
