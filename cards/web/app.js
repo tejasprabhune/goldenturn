@@ -46,6 +46,19 @@ function query() {
   return p.toString();
 }
 
+// While the server answers a keystroke that extends the last query, the cards already on screen
+// that still match are shown at once, so typing never waits on the network to narrow results.
+const words = s => s.toLowerCase().normalize('NFKD').replace(/[^a-z0-9 ]+/g, ' ').split(/\s+/).filter(Boolean);
+function refine(prev, text) {
+  const ws = words(text);
+  if (!ws.length) return [];
+  const partial = !/\s$/.test(text);
+  return prev.filter(h => {
+    const hay = ' ' + words([h.tag, h.cite, h.rest, h.path, h.snip.map(x => x[0]).join(' ')].join(' ')).join(' ') + ' ';
+    return ws.every((w, i) => (partial && i === ws.length - 1) ? hay.includes(' ' + w) : hay.includes(' ' + w + ' ') || hay.includes(' ' + w));
+  });
+}
+
 async function search(full = false) {
   const t0 = performance.now();
   const qs = query();
@@ -53,6 +66,14 @@ async function search(full = false) {
   const seq = ++state.seq;
   if (!qEl.value.trim()) { renderEmpty(); return; }
   let data = state.cache.get(key);
+  if (!data && !full && state.lastText && qEl.value.startsWith(state.lastText) && state.hits.length) {
+    const kept = refine(state.hits, qEl.value);
+    if (kept.length) {
+      state.hits = kept; state.focus = 0; renderResults(false);
+      afterPaint(() => window.__lat.instant = (window.__lat.instant || []).concat(performance.now() - t0));
+    }
+  }
+  state.lastText = qEl.value;
   if (!data) {
     state.inflight?.abort();
     const ac = state.inflight = new AbortController();
