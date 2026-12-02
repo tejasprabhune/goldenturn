@@ -41,6 +41,11 @@ app)
     fi
     echo "$region: https://$(az containerapp show -g "$RG" -n "$app" --query properties.configuration.ingress.fqdn -o tsv)"
   done
+  # Front Door keeps what it served; a new page and script must replace them everywhere.
+  if az afd profile show -g "$RG" --profile-name "${FD:-cardsearch-fd}" >/dev/null 2>&1; then
+    az afd endpoint purge -g "$RG" --profile-name "${FD:-cardsearch-fd}" --endpoint-name cardsearch --content-paths "/*" --no-wait
+    echo "purged the Front Door cache"
+  fi
   ;;
 *) echo "usage: $0 build|app" >&2; exit 1 ;;
 esac
