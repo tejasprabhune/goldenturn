@@ -75,15 +75,11 @@ async function search(full = false) {
   }
   state.lastText = qEl.value;
   if (!data) {
-    state.inflight?.abort();
-    const ac = state.inflight = new AbortController();
-    try {
-      const r = await fetch(`/api/${full ? 'search' : 'suggest'}?${qs}`, { signal: ac.signal });
-      data = await r.json();
-    } catch (e) {
-      if (e.name === 'AbortError') return;
-      throw e;
-    }
+    // Earlier requests are left to finish rather than aborted: an abort on HTTP/1.1 closes the
+    // connection and the next keystroke pays to reopen it. Their answers still fill the cache;
+    // the sequence check below keeps a stale one off the screen.
+    const r = await fetch(`/api/${full ? 'search' : 'suggest'}?${qs}`);
+    data = await r.json();
     if (state.cache.size > 500) state.cache.clear();
     state.cache.set(key, data);
   }

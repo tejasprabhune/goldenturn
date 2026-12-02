@@ -7,7 +7,7 @@ const pct = (xs, p) => { const s = [...xs].sort((a, b) => a - b); return s[Math.
 (async () => {
   const [base, qfile, delay = '120', shots, rtt = '0'] = process.argv.slice(2);
   const queries = fs.readFileSync(qfile, 'utf8').split('\n').map(s => s.trim()).filter(s => s && !s.startsWith('#'));
-  const b = await chromium.launch();
+  const b = await chromium.launch({ proxy: process.env.HTTPS_PROXY && !base.includes('localhost') ? { server: process.env.HTTPS_PROXY } : undefined });
   const p = await b.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = [];
   // a simulated network round trip on every API call, to see what the user sees from afar
