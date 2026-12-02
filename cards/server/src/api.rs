@@ -356,6 +356,9 @@ pub async fn serve(db: PathBuf, index_dir: PathBuf, port: u16) -> Result<()> {
         .route("/api/doc/{id}", get(doc))
         .route("/api/features", get(features))
         .route("/api/facets", get(facets))
+        // For Front Door's health probes: two bytes, so a quiet replica stays under Container
+        // Apps' idle threshold (and its cheaper rate) instead of serving a search every second.
+        .route("/healthz", get(|| async { "ok" }))
         .fallback_service(tower_http::services::ServeDir::new(web))
         .layer(tower_http::compression::CompressionLayer::new())
         .with_state(app);
