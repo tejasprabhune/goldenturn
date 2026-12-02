@@ -3,10 +3,12 @@
 // fetch on a warm connection and one innerHTML.
 
 import { cardsDocx, save } from './docx.js';
+import { installControls } from './ui/controls.js';
 
 const $ = id => document.getElementById(id);
-const qEl = $('q'), resultsEl = $('results'), paneEl = $('pane');
+const qEl = $('q'), resultsEl = $('results'), paneEl = $('pane'), docEl = $('docview');
 const esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const icon = name => `<svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#ui-${name}-16"/></svg>`;
 
 const HL = { yellow: '#ffff00', green: '#00ff00', cyan: '#00ffff', magenta: '#ff00ff', blue: '#0000ff',
   red: '#ff0000', darkBlue: '#000080', darkCyan: '#008080', darkGreen: '#008000', darkMagenta: '#800080',
@@ -19,11 +21,14 @@ window.__lat = { keystroke: [], card: [] };
 const afterPaint = fn => requestAnimationFrame(() => setTimeout(fn, 0));
 
 const state = {
-  hits: [], focus: 0, filters: {}, read: false, data: false,
-  cache: new Map(), cards: new Map(), inflight: null, seq: 0,
+  hits: [], focus: 0, filters: {}, raw: false, reading: null, read: false, data: false,
+  cache: new Map(), cards: new Map(), docs: new Map(), seq: 0, lastText: '',
+  view: 'search', docCard: null, pushNext: false,
+  zoom: Number(localStorage.getItem('zoom')) || 1,
   cart: JSON.parse(localStorage.getItem('cart') || '[]'),
 };
 
+// Runs as CardMirror draws them: [text, flags (1 underline, 2 emphasis, 4 cite, 8 bold), size, highlight].
 function runHtml([text, flags, size, hl]) {
   const cls = [];
   if (flags & 4) cls.push('cr');
@@ -36,14 +41,43 @@ function runHtml([text, flags, size, hl]) {
 }
 const paraHtml = runs => `<p>${runs.map(runHtml).join('')}</p>`;
 
+// Read mode: only highlighted words, as they are read aloud. A skipped stretch that held a space
+// leaves one, so "accuse" and "them" do not run together; a highlight inside a word stays joined.
+function readParas(body) {
+  return body.map(p => {
+    const out = [];
+    let gap = false;
+    for (const r of p) {
+      if (r[3]) {
+        if (gap && out.length && !/^\s/.test(r[0]) && !/\s$/.test(out.at(-1)[0])) out.push([' ', 0, 11, '']);
+        out.push(r);
+        gap = false;
+      } else if (/\s/.test(r[0])) gap = true;
+    }
+    return out;
+  }).filter(p => p.length).map(p => `<p>${p.map(runHtml).join('')} </p>`).join('');
+}
+
 function snipHtml(snip) {
   return snip.map(([t, f, hl]) => t === ' ' && !f ? ' ' : `<span class="s"${hl ? ` style="${hlStyle(hl)}"` : ''}>${esc(t)}</span>`).join('');
 }
 
-function query() {
-  const p = new URLSearchParams({ q: qEl.value });
+// URL state: the query, its filters, whether a school or team reading was dismissed, and the
+// card whose document is open. Back and forward restore exactly these.
+function params(extra = {}) {
+  const p = new URLSearchParams();
+  if (qEl.value) p.set('q', qEl.value);
   for (const [k, v] of Object.entries(state.filters)) if (v) p.set(k, v);
-  return p.toString();
+  if (state.raw) p.set('raw', '1');
+  for (const [k, v] of Object.entries(extra)) if (v != null) p.set(k, v);
+  return p;
+}
+function setUrl(push, extra) {
+  const url = '/?' + params(extra).toString();
+  if (url === location.pathname + location.search) return;
+  const st = { view: extra?.doc ? 'doc' : 'search', fromSearch: !!(push && extra?.doc) };
+  if (push) history.pushState(st, '', url);
+  else history.replaceState(st, '', url);
 }
 
 // While the server answers a keystroke that extends the last query, the cards already on screen
@@ -54,16 +88,21 @@ function refine(prev, text) {
   if (!ws.length) return [];
   const partial = !/\s$/.test(text);
   return prev.filter(h => {
-    const hay = ' ' + words([h.tag, h.cite, h.rest, h.path, h.snip.map(x => x[0]).join(' ')].join(' ')).join(' ') + ' ';
+    const hay = ' ' + words([h.tag, h.cite, h.rest, h.path, h.team, h.snip.map(x => x[0]).join(' ')].join(' ')).join(' ') + ' ';
     return ws.every((w, i) => (partial && i === ws.length - 1) ? hay.includes(' ' + w) : hay.includes(' ' + w + ' ') || hay.includes(' ' + w));
   });
 }
 
 async function search(full = false) {
   const t0 = performance.now();
-  const qs = query();
+  const qs = params().toString();
   const key = (full ? 'F' : 'S') + qs;
   const seq = ++state.seq;
+  if (state.view === 'doc') closeDoc();
+  // The first keystroke after moving somewhere (a document, the home page, back) starts a new
+  // history entry; the rest of the typing edits it, so Back skips whole queries, not letters.
+  setUrl(state.pushNext);
+  state.pushNext = false;
   if (!qEl.value.trim()) { renderEmpty(); return; }
   let data = state.cache.get(key);
   if (!data && !full && state.lastText && qEl.value.startsWith(state.lastText) && state.hits.length) {
@@ -85,17 +124,33 @@ async function search(full = false) {
   }
   if (seq !== state.seq) return;
   state.hits = data.hits;
+  state.reading = data.reading || null;
   state.focus = 0;
+  renderReading();
   renderResults(full);
-  afterPaint(() => window.__lat.keystroke.push({ q: qEl.value, ms: performance.now() - t0, cached: data === state.cache.get(key) && false }));
+  afterPaint(() => window.__lat.keystroke.push({ q: qEl.value, ms: performance.now() - t0 }));
   if (state.hits.length) showCard(state.hits[0].id, false);
-  history.replaceState(null, '', '?' + qs);
 }
 
+function renderReading() {
+  const r = state.reading;
+  $('reading').hidden = !r;
+  if (r) $('readinglabel').textContent = r.label;
+}
+$('readingx').addEventListener('click', () => { state.raw = true; search(); });
+
 function renderEmpty() {
-  state.hits = [];
+  state.hits = []; state.reading = null; renderReading();
   resultsEl.innerHTML = '<div class="empty">Type to search 85,842 cards from 10,598 NDT-CEDA round docs.</div>';
   paneEl.innerHTML = '';
+}
+
+// The team shown for a card is the one whose reading is displayed; when a team filter is on and
+// the displayed reading is another team's, the filtered team is named instead.
+function teamOf(h) {
+  const r = state.reading;
+  if (r && r.teams?.length && !r.teams.includes(h.team)) return r.label;
+  return h.team;
 }
 
 function renderResults(full) {
@@ -106,7 +161,7 @@ function renderResults(full) {
   }
   resultsEl.innerHTML = `<div class="rhead"><span>${full ? 'Full search' : 'Top'} ${state.hits.length}</span><span><kbd>&uarr;</kbd> <kbd>&darr;</kbd> move <kbd>&crarr;</kbd> full search</span></div>` +
     state.hits.map((h, i) => `<div class="row${i === state.focus ? ' focus' : ''}" data-i="${i}">
-<div class="where">${esc(h.path)}</div><div class="tag">${esc(h.tag)}</div>
+<div class="where"><span class="path">${esc(h.path)}</span><span class="team">${esc(teamOf(h))}</span></div><div class="tag">${esc(h.tag)}</div>
 <div class="cite"><b>${esc(h.cite)}</b> ${esc(h.rest)}</div><div class="snip">${snipHtml(h.snip)}</div></div>`).join('');
 }
 
@@ -120,13 +175,9 @@ function setFocus(i) {
   showCard(state.hits[state.focus].id, true);
 }
 
-async function card(id) {
-  let c = state.cards.get(id);
-  if (!c) {
-    c = fetch(`/api/card/${id}`).then(r => r.json());
-    state.cards.set(id, c);
-  }
-  return c;
+function card(id) {
+  if (!state.cards.has(id)) state.cards.set(id, fetch(`/api/card/${id}`).then(r => r.json()));
+  return state.cards.get(id);
 }
 
 async function showCard(id, measure) {
@@ -140,23 +191,25 @@ async function showCard(id, measure) {
   for (const h of state.hits.slice(state.focus + 1, state.focus + 3)) card(h.id);
 }
 
+const roundOf = d => [d.tournament, d.round].filter(Boolean).join(' ');
+const seasonOf = s => s ? `${s}-${String((s + 1) % 100).padStart(2, '0')}` : '';
+const zoomControl = () => `<span class="zoom"><button class="icon-btn" data-zoom="-1" aria-label="Smaller" title="Smaller">${icon('minus')}</button><output data-zoom="0" title="Actual size">${Math.round(state.zoom * 100)}%</output><button class="icon-btn" data-zoom="1" aria-label="Larger" title="Larger">${icon('plus')}</button></span>`;
+
 function renderCard(c) {
   const runs = c.runs || { cite: [], body: [] };
   const inCart = state.cart.some(x => x.id === c.id);
-  let cite = runs.cite || [], body = runs.body || [];
-  if (state.read) {
-    cite = cite.filter(r => r[1] & 4);
-    body = body.map(p => p.filter(r => r[3])).filter(p => p.length);
-  }
+  const cite = state.read ? (runs.cite || []).filter(r => r[1] & 4) : (runs.cite || []);
+  const body = state.read ? readParas(runs.body || []) : (runs.body || []).map(paraHtml).join('');
+  const d = c.doc;
   paneEl.innerHTML = `<div class="acts">
-<button class="btn primary" data-act="cart">${inCart ? 'In cart' : 'Add to cart'} <kbd>a</kbd></button>
-<button class="btn" data-act="download">Download card <kbd>d</kbd></button>
-<button class="btn" data-act="doc">Open in document <kbd>&#8679;&crarr;</kbd></button>
-<button class="btn${state.data ? ' on' : ''}" data-act="data">Data</button>
-<span class="grow"></span>
-<span class="seg"><button class="${state.read ? '' : 'on'}" data-act="full">Full</button><button class="${state.read ? 'on' : ''}" data-act="read">Read</button></span></div>
-<div class="where">${esc(c.path.filter(Boolean).join(' > '))}</div>
-<div class="card${state.read ? ' read' : ''}"><div class="ptag">${esc(c.tag)}</div>${paraHtml(cite)}${body.map(paraHtml).join('')}</div>
+<button class="ui-button primary" data-act="cart">${inCart ? 'In cart' : 'Add to cart'} <kbd>a</kbd></button>
+<button class="ui-button" data-act="download">${icon('arrow-down')}Download card <kbd>d</kbd></button>
+<button class="ui-button" data-act="doc">${icon('file')}Open in document <kbd>&#8679;&crarr;</kbd></button>
+<button class="ui-button" data-act="data" aria-pressed="${state.data}">Data</button></div>
+<div class="cardbar"><div class="meta"><div class="who">${esc([[d.school, d.team].filter(Boolean).join(' '), d.side, roundOf(d), seasonOf(d.season)].filter(Boolean).join(', '))}</div>
+<div class="where"><span class="path">${esc(c.path.filter(Boolean).join(' > '))}</span></div></div>${zoomControl()}
+<span class="ui-segments"><button data-act="full" aria-pressed="${!state.read}">Full</button><button data-act="read" aria-pressed="${state.read}">Read</button></span></div>
+<div class="card${state.read ? ' read' : ''}"><div class="ptag">${esc(c.tag)}</div>${state.read ? `<p>${cite.map(runHtml).join('')} </p>` : paraHtml(cite)}${body}</div>
 ${state.data ? dataHtml(c) : ''}`;
 }
 
@@ -212,6 +265,7 @@ paneEl.addEventListener('pointermove', ev => {
 });
 
 async function currentCard() {
+  if (state.view === 'doc' && state.docCard) return state.docCard;
   const id = Number(paneEl.dataset.id);
   return id ? card(id) : null;
 }
@@ -221,22 +275,64 @@ async function act(name) {
   if (!c) return;
   if (name === 'cart') toggleCart(c);
   else if (name === 'download') save(cardsDocx([c]), `${(c.cite || 'card').replace(/[^\w ]+/g, '').trim() || 'card'}.docx`);
-  else if (name === 'doc') openDoc(c);
+  else if (name === 'doc') { setUrl(true, { doc: c.id }); openDoc(c); }
   else if (name === 'data') { state.data = !state.data; renderCard(c); }
   else if (name === 'read' || name === 'full') { state.read = name === 'read'; renderCard(c); }
 }
 
+for (const el of [paneEl, docEl]) {
+  el.addEventListener('click', ev => {
+    const b = ev.target.closest('[data-act]');
+    if (b) act(b.dataset.act);
+    const z = ev.target.closest('[data-zoom]');
+    if (z) setZoom(z.dataset.zoom === '0' ? 1 : state.zoom * (z.dataset.zoom === '1' ? 1.1 : 1 / 1.1));
+    if (ev.target.closest('[data-doc="back"]')) back();
+  });
+}
 paneEl.addEventListener('pointerover', async ev => {
   if (ev.target.closest('[data-act="doc"]')) { const c = await currentCard(); if (c) docBlocks(c.doc.id); }
-});
-paneEl.addEventListener('click', ev => {
-  const b = ev.target.closest('[data-act]');
-  if (b) act(b.dataset.act);
 });
 resultsEl.addEventListener('click', ev => {
   const row = ev.target.closest('.row');
   if (row) setFocus(Number(row.dataset.i));
 });
+
+// Zoom for card and document text: a pinch on a trackpad (a wheel event with ctrlKey), a pinch in
+// Safari (gesture events), two fingers on a touch screen, or the minus and plus buttons.
+function setZoom(z) {
+  state.zoom = Math.min(3, Math.max(0.5, z));
+  document.documentElement.style.setProperty('--z', state.zoom);
+  localStorage.setItem('zoom', state.zoom);
+  for (const o of document.querySelectorAll('.zoom output')) o.textContent = Math.round(state.zoom * 100) + '%';
+}
+setZoom(state.zoom);
+for (const el of [paneEl, docEl]) {
+  el.addEventListener('wheel', ev => {
+    if (!ev.ctrlKey) return;
+    ev.preventDefault();
+    // a trackpad pinch sends small deltas, a mouse wheel large ones: at most 10% a step
+    setZoom(state.zoom * Math.exp(-Math.max(-10, Math.min(10, ev.deltaY)) * 0.01));
+  }, { passive: false });
+  let start = 1;
+  el.addEventListener('gesturestart', ev => { ev.preventDefault(); start = state.zoom; });
+  el.addEventListener('gesturechange', ev => { ev.preventDefault(); setZoom(start * ev.scale); });
+  const touches = new Map();
+  let pinch = null;
+  el.addEventListener('pointerdown', ev => { if (ev.pointerType === 'touch') touches.set(ev.pointerId, ev); });
+  el.addEventListener('pointermove', ev => {
+    if (!touches.has(ev.pointerId)) return;
+    touches.set(ev.pointerId, ev);
+    if (touches.size !== 2) return;
+    const [a, b] = [...touches.values()];
+    const dist = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+    if (!pinch) pinch = { dist, zoom: state.zoom };
+    else setZoom(pinch.zoom * dist / pinch.dist);
+  });
+  const end = ev => { touches.delete(ev.pointerId); if (touches.size < 2) pinch = null; };
+  el.addEventListener('pointerup', end);
+  el.addEventListener('pointercancel', end);
+  el.style.touchAction = 'pan-x pan-y';
+}
 
 // Cart: kept in localStorage, downloaded as one docx in the order added.
 function saveCart() {
@@ -248,17 +344,17 @@ function toggleCart(c) {
   if (i >= 0) state.cart.splice(i, 1);
   else state.cart.push({ id: c.id, tag: c.tag, cite: c.cite || '' });
   saveCart();
-  renderCard(c);
+  if (state.view === 'search') renderCard(c);
   if (!$('cart').hidden) renderCart();
 }
 function renderCart() {
   const el = $('cart');
   el.hidden = false;
   el.innerHTML = `<div class="scrim" data-cart="close"></div><aside class="drawer"><header><p class="ptitle">Cart</p>
-<button class="btn" data-cart="close">Close <kbd>esc</kbd></button></header>
-<div class="list">${state.cart.map((x, i) => `<div class="item"><div><div class="tag">${esc(x.tag)}</div><div class="cite"><b>${esc(x.cite)}</b></div></div><button data-rm="${i}" title="Remove">&times;</button></div>`).join('') || '<div class="empty">No cards yet. Press <kbd>a</kbd> on a card to add it.</div>'}</div>
-<footer><button class="btn primary full" data-cart="download"${state.cart.length ? '' : ' disabled'}>Download ${state.cart.length} card${state.cart.length === 1 ? '' : 's'}</button>
-<button class="btn full" data-cart="clear">Clear cart</button></footer></aside>`;
+<button class="ui-button" data-cart="close">Close <kbd>esc</kbd></button></header>
+<div class="list">${state.cart.map((x, i) => `<div class="item"><div><div class="tag">${esc(x.tag)}</div><div class="cite"><b>${esc(x.cite)}</b></div></div><button class="icon-btn" data-rm="${i}" aria-label="Remove" title="Remove">${icon('close')}</button></div>`).join('') || '<div class="empty">No cards yet. Press <kbd>a</kbd> on a card to add it.</div>'}</div>
+<footer><button class="ui-button primary full" data-cart="download"${state.cart.length ? '' : ' disabled'}>Download ${state.cart.length} card${state.cart.length === 1 ? '' : 's'}</button>
+<button class="ui-button full" data-cart="clear">Clear cart</button></footer></aside>`;
 }
 $('cart').addEventListener('click', async ev => {
   const rm = ev.target.closest('[data-rm]');
@@ -271,108 +367,166 @@ $('cart').addEventListener('click', async ev => {
 $('cartbtn').addEventListener('click', renderCart);
 
 // A card inside its document: the outline on the left, the document opened at the card. The
-// blocks around the card are drawn first; the rest follow in idle time, and the browser's
-// scroll anchoring keeps the card in place as they arrive.
-const docs = new Map();
+// document is cut into whole pieces (a heading, or a card with all its paragraphs) so no piece
+// is ever split; the pieces around the card are drawn first and the rest follow in idle time,
+// the browser's scroll anchoring keeping the card in place as they arrive.
 function docBlocks(id) {
-  if (!docs.has(id)) docs.set(id, fetch(`/api/doc/${id}`).then(r => r.json()));
-  return docs.get(id);
+  if (!state.docs.has(id)) state.docs.set(id, fetch(`/api/doc/${id}`).then(r => r.json()));
+  return state.docs.get(id);
 }
 
-function blockHtml(blocks, c) {
-  let tags = -1, open = false, target = -1;
-  const parts = [];
+function pieces(blocks, c) {
+  const out = [];
+  let tags = -1, target = -1;
   blocks.forEach(([role, runs], i) => {
-    let h = '';
-    if (role >= 1 && role <= 4 && open) { h += '</div>'; open = false; }
-    if (role >= 1 && role <= 3) h += `<h${role} id="b${i}">${esc(runs.map(r => r[0]).join(''))}</h${role}>`;
+    const text = runs.map(r => r[0]).join('');
+    if (role >= 1 && role <= 3) out.push({ html: `<h${role} id="b${i}">${esc(text)}</h${role}>`, head: true });
     else if (role === 4) {
       tags++;
-      if (tags === c.idx) target = i;
-      h += `<div class="dc${tags === c.idx ? ' target' : ''}" id="b${i}"><h4>${esc(runs.map(r => r[0]).join(''))}</h4>`;
-      open = true;
-    } else h += paraHtml(runs);
-    parts.push(h);
+      const here = tags === c.idx;
+      if (here) target = out.length;
+      out.push({ html: `<div class="dc${here ? ' target' : ''}" id="b${i}"><h4>${esc(text)}</h4>`, open: true });
+    } else {
+      const last = out.at(-1);
+      if (last?.open) last.html += paraHtml(runs);
+      else out.push({ html: paraHtml(runs) });
+    }
   });
-  if (open) parts[parts.length - 1] += '</div>';
-  return { parts, target };
+  for (const p of out) if (p.open) p.html += '</div>';
+  return { out, target };
 }
 
 async function openDoc(c) {
   const t0 = performance.now();
+  state.view = 'doc';
+  state.docCard = c;
   const blocks = await docBlocks(c.doc.id);
-  const { parts, target } = blockHtml(blocks, c);
-  // the window: back to the heading above the card, forward 60 blocks, cut at block boundaries
-  let start = target;
-  while (start > 0 && !(blocks[start][0] >= 1 && blocks[start][0] <= 3) && target - start < 40) start--;
-  while (start > 0 && blocks[start][0] !== 4 && !(blocks[start][0] >= 1 && blocks[start][0] <= 3)) start--;
-  let end = Math.min(blocks.length, target + 60);
-  while (end < blocks.length && !(blocks[end][0] >= 1 && blocks[end][0] <= 4)) end++;
+  if (state.docCard !== c) return;
+  const { out, target } = pieces(blocks, c);
+  let start = Math.max(0, target);
+  while (start > 0 && !out[start].head && target - start < 20) start--;
+  const end = Math.min(out.length, Math.max(target, 0) + 30);
   const outline = blocks.map(([role, runs], i) => role >= 1 && role <= 3
     ? `<a class="l${role}" href="#b${i}">${esc(runs.map(r => r[0]).join('')) || '&nbsp;'}</a>` : '').join('');
-  const view = $('docview');
-  view.innerHTML = `<nav class="outline">${outline}</nav><div class="pane" id="docpane">
-<div class="acts"><button class="btn" data-doc="back">&larr; Results <kbd>esc</kbd></button><span class="grow"></span>
-<button class="btn primary" data-act="cart">Add card to cart <kbd>a</kbd></button>
-<button class="btn" data-act="download">Download card <kbd>d</kbd></button></div>
-<p class="ptitle">${esc([c.doc.school, c.doc.team].join(' '))}, ${esc(c.doc.side)}, ${esc(c.doc.tournament)} ${esc(c.doc.round)}</p>
-<div class="crumbs">${esc(c.doc.path.split('/').pop())}</div>
+  const d = c.doc;
+  docEl.innerHTML = `<nav class="outline">${outline}</nav><div class="pane" id="docpane">
+<div class="acts"><button class="ui-button" data-doc="back">${icon('arrow-left')}Results <kbd>esc</kbd></button><span class="grow"></span>${zoomControl()}
+<button class="ui-button primary" data-act="cart">Add card to cart <kbd>a</kbd></button>
+<button class="ui-button" data-act="download">${icon('arrow-down')}Download card <kbd>d</kbd></button></div>
+<p class="ptitle">${esc([[d.school, d.team].filter(Boolean).join(' '), d.side, roundOf(d)].filter(Boolean).join(', '))}</p>
+<div class="crumbs">${esc(seasonOf(d.season))} &nbsp; ${esc(d.path.split('/').pop())}</div>
 <div class="crumbs">${esc(c.path.filter(Boolean).join(' > '))}</div>
-<div class="doc" id="doctext">${parts.slice(start, end).join('')}</div></div>`;
+<div class="doc" id="doctext">${out.slice(start, end).map(p => p.html).join('')}</div></div>`;
   $('main').hidden = true;
-  view.hidden = false;
-  document.getElementById('b' + target)?.scrollIntoView({ block: 'start' });
-  const above = [...view.querySelectorAll('.outline a')].filter(a => Number(a.getAttribute('href').slice(2)) <= target).pop();
+  docEl.hidden = false;
+  docEl.querySelector('.target')?.scrollIntoView({ block: 'start' });
+  const tid = Number(docEl.querySelector('.target')?.id.slice(1) ?? -1);
+  const above = [...docEl.querySelectorAll('.outline a')].filter(a => Number(a.getAttribute('href').slice(2)) <= tid).pop();
   above?.classList.add('here');
   above?.scrollIntoView({ block: 'center' });
   afterPaint(() => window.__lat.doc = (window.__lat.doc || []).concat(performance.now() - t0));
-  // the rest, in chunks, after the first paint
-  const text = document.getElementById('doctext');
+  const text = $('doctext');
   const idle = window.requestIdleCallback || (f => setTimeout(f, 1));
   let before = start, after = end;
   const step = () => {
     if (!document.contains(text)) return;
-    if (after < parts.length) { text.insertAdjacentHTML('beforeend', parts.slice(after, after + 150).join('')); after += 150; }
-    if (before > 0) { const s = Math.max(0, before - 150); text.insertAdjacentHTML('afterbegin', parts.slice(s, before).join('')); before = s; }
-    if (before > 0 || after < parts.length) idle(step);
+    if (after < out.length) { text.insertAdjacentHTML('beforeend', out.slice(after, after + 60).map(p => p.html).join('')); after += 60; }
+    if (before > 0) { const s = Math.max(0, before - 60); text.insertAdjacentHTML('afterbegin', out.slice(s, before).map(p => p.html).join('')); before = s; }
+    if (before > 0 || after < out.length) idle(step);
   };
   idle(step);
 }
-$('docview').addEventListener('click', ev => {
-  if (ev.target.closest('[data-doc="back"]')) closeDoc();
-  const b = ev.target.closest('[data-act]');
-  if (b) act(b.dataset.act);
-});
-function closeDoc() { $('docview').hidden = true; $('main').hidden = false; }
 
-// Filters
+function closeDoc() {
+  state.view = 'search';
+  state.docCard = null;
+  docEl.hidden = true;
+  docEl.innerHTML = '';
+  $('main').hidden = false;
+}
+
+// Back from a document: through history when the document was opened from here, so the
+// browser's own Back and this button agree.
+function back() {
+  if (history.state?.fromSearch) history.back();
+  else { closeDoc(); setUrl(false); }
+}
+
+// Back and forward: put the query, filters and view back as the URL has them.
+async function restore() {
+  const p = new URLSearchParams(location.search);
+  qEl.value = p.get('q') || '';
+  state.raw = p.get('raw') === '1';
+  state.filters = {};
+  for (const el of document.querySelectorAll('#filters [data-f]')) {
+    const v = p.get(el.dataset.f) || '';
+    state.filters[el.dataset.f] = v;
+    if (el.tagName === 'SELECT') el.value = v;
+    else el.setAttribute('aria-pressed', String(!!v));
+  }
+  state.lastText = '';
+  const docId = Number(p.get('doc'));
+  if (docId) {
+    openDoc(await card(docId));
+    return;
+  }
+  closeDoc();
+  state.pushNext = false;
+  if (qEl.value) await search(); else renderEmpty();
+  state.pushNext = true;
+}
+window.addEventListener('popstate', restore);
+
+$('home').addEventListener('click', ev => {
+  ev.preventDefault();
+  qEl.value = ''; state.raw = false; state.lastText = '';
+  closeDoc();
+  history.pushState({ view: 'search' }, '', '/');
+  renderEmpty();
+  state.pushNext = true;
+  qEl.focus();
+});
+
+// Filters: two toggles and the design system's selects.
 $('filters').addEventListener('click', ev => {
-  const chip = ev.target.closest('button.chip');
-  if (!chip) return;
-  const f = chip.dataset.f;
+  const b = ev.target.closest('button[data-f]');
+  if (!b) return;
+  const f = b.dataset.f;
   state.filters[f] = state.filters[f] ? '' : '1';
-  chip.classList.toggle('set', !!state.filters[f]);
+  b.setAttribute('aria-pressed', String(!!state.filters[f]));
   search();
 });
 $('filters').addEventListener('change', ev => {
-  const f = ev.target.dataset.f;
+  const f = ev.target.dataset?.f;
   if (!f) return;
-  state.filters[f] = ev.target.value.trim();
-  ev.target.closest('.chip').classList.toggle('set', !!state.filters[f]);
+  state.filters[f] = ev.target.value;
   search();
 });
+const sinceEl = $('since');
+for (let y = new Date().getFullYear(); y >= 2000; y--) sinceEl.add(new Option(`Since ${y}`, String(y)));
+for (const y of [1990, 1980, 1970]) sinceEl.add(new Option(`Since ${y}`, String(y)));
+fetch('/api/facets').then(r => r.json()).then(f => {
+  for (const [value, label] of f.schools) $('school').add(new Option(label, value));
+  for (const [value, label] of f.authors) $('author').add(new Option(label, value));
+  const p = new URLSearchParams(location.search);
+  if (p.get('school')) $('school').value = p.get('school');
+  if (p.get('author')) $('author').value = p.get('author');
+});
+installControls(document, { iconURL: '/icons.svg', selectsOnly: true });
 
-qEl.addEventListener('input', () => search());
+qEl.addEventListener('input', () => { state.raw = false; search(); });
 document.addEventListener('keydown', ev => {
   const inInput = ev.target === qEl || ev.target.closest('#filters');
   if (ev.key === 'Escape') {
     if (!$('cart').hidden) $('cart').hidden = true;
-    else if (!$('docview').hidden) closeDoc();
+    else if (state.view === 'doc') back();
     return;
   }
   if (ev.key === '/' && !inInput) { ev.preventDefault(); qEl.focus(); qEl.select(); return; }
-  if (ev.key === 'ArrowDown' || (!inInput && ev.key === 'j')) { ev.preventDefault(); setFocus(state.focus + 1); return; }
-  if (ev.key === 'ArrowUp' || (!inInput && ev.key === 'k')) { ev.preventDefault(); setFocus(state.focus - 1); return; }
+  if (state.view === 'search') {
+    if (ev.key === 'ArrowDown' || (!inInput && ev.key === 'j')) { ev.preventDefault(); setFocus(state.focus + 1); return; }
+    if (ev.key === 'ArrowUp' || (!inInput && ev.key === 'k')) { ev.preventDefault(); setFocus(state.focus - 1); return; }
+  }
   if (ev.key === 'Enter' && ev.shiftKey) { ev.preventDefault(); act('doc'); return; }
   if (ev.key === 'Enter' && ev.target === qEl) { ev.preventDefault(); search(true); return; }
   if (inInput || ev.metaKey || ev.ctrlKey) return;
@@ -381,5 +535,5 @@ document.addEventListener('keydown', ev => {
 });
 
 saveCart();
-const initial = new URLSearchParams(location.search);
-if (initial.get('q')) { qEl.value = initial.get('q'); search(); }
+history.replaceState({ view: new URLSearchParams(location.search).get('doc') ? 'doc' : 'search', fromSearch: false }, '', location.href);
+restore();

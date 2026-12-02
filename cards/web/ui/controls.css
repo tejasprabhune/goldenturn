@@ -1,0 +1,263 @@
+.ui-icon {
+  width: var(--ui-icon-size);
+  height: var(--ui-icon-size);
+  flex: none;
+  vertical-align: middle;
+}
+
+.ui-button,
+.ui-field,
+.ui-combobox {
+  box-sizing: border-box;
+  min-height: var(--ui-control-height);
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-control-radius);
+  background: transparent;
+  color: var(--ui-ink);
+  font-family: var(--ui-font);
+  font-size: var(--ui-text-base);
+  font-weight: 400;
+  line-height: 20px;
+  letter-spacing: var(--ui-tracking);
+  word-spacing: var(--ui-word-spacing);
+}
+
+.ui-button,
+.ui-combobox {
+  cursor: pointer;
+  padding: 7px var(--ui-control-padding);
+}
+
+.ui-button:hover:not(:disabled),
+.ui-combobox:hover:not(:disabled) {
+  background: var(--ui-surface);
+}
+
+.ui-button.primary {
+  color: var(--ui-paper);
+  border-color: var(--ui-accent);
+  background: var(--ui-accent);
+}
+
+.ui-button.primary:hover:not(:disabled) {
+  background: #33353a;
+}
+
+.ui-button:disabled,
+.ui-combobox:disabled,
+.ui-field:disabled {
+  cursor: default;
+  color: var(--ui-quiet);
+}
+
+.ui-button.primary:disabled {
+  background: var(--ui-selected);
+  border-color: var(--ui-line);
+  color: var(--ui-quiet);
+}
+
+.ui-button:focus-visible,
+.ui-combobox:focus-visible,
+.ui-checkbox:focus-visible {
+  outline: 1px solid var(--ui-focus);
+  outline-offset: 2px;
+}
+
+.ui-field {
+  width: 100%;
+  padding: 7px var(--ui-control-padding);
+}
+
+input.ui-field {
+  height: var(--ui-control-height);
+}
+
+.ui-field:focus {
+  outline: none;
+  border-color: var(--ui-focus);
+}
+
+.ui-field[readonly] {
+  background: var(--ui-surface);
+}
+
+.ui-checkbox {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  accent-color: var(--ui-ink);
+}
+
+/* The control and its sizer share one cell, so a select that sizes itself is as wide as its
+   longest option and one given a width fills it. */
+.ui-select {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  width: 100%;
+  min-width: 0;
+}
+
+select.ui-native-select {
+  position: absolute;
+  width: 1px;
+  min-width: 0;
+  max-width: 1px;
+  height: 1px;
+  min-height: 0;
+  max-height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  padding: 0;
+  border: 0;
+}
+
+/* The chevron's ink is 8.25 px wide in its 16 px box, 3.875 px in from each side. 9 px of
+   padding sets that ink 13 px from the border, where the ink of the value's first letter sits. */
+.ui-combobox {
+  grid-area: 1 / 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding-right: 9px;
+  text-align: left;
+}
+
+/* Every option's label, unseen, with the room the control keeps around its value: the borders,
+   the insets, the gap and the chevron, and 1 px so the longest label is never cut. */
+.ui-select-sizer {
+  grid-area: 1 / 1;
+  display: grid;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+  padding: 0 calc(var(--ui-icon-size) + 23px) 0 calc(var(--ui-control-padding) + 1px);
+  font-family: var(--ui-font);
+  font-size: var(--ui-text-base);
+  font-weight: 400;
+  letter-spacing: var(--ui-tracking);
+  word-spacing: var(--ui-word-spacing);
+  white-space: nowrap;
+}
+
+.ui-combobox[aria-expanded="true"] {
+  border-color: var(--ui-focus);
+  background: var(--ui-surface);
+}
+
+.ui-select-value {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ui-combobox > .ui-icon {
+  color: var(--ui-quiet);
+}
+
+.ui-listbox {
+  box-sizing: border-box;
+  position: fixed;
+  z-index: 100;
+  inset: auto;
+  margin: 0;
+  padding: var(--ui-menu-inset);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-control-radius);
+  color: var(--ui-ink);
+  background: var(--ui-paper);
+  font-family: var(--ui-font);
+  font-size: var(--ui-text-base);
+  line-height: 20px;
+}
+
+.ui-listbox[hidden] {
+  display: none;
+}
+
+.ui-option {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-icon-gap);
+  min-height: 32px;
+  padding: 6px 8px;
+  border-radius: 3px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.ui-option[aria-selected="true"] {
+  background: var(--ui-surface);
+}
+
+.ui-option.ui-option-active {
+  background: var(--ui-selected);
+}
+
+.ui-option > .ui-icon {
+  visibility: hidden;
+}
+
+.ui-option[aria-selected="true"] > .ui-icon {
+  visibility: visible;
+}
+
+.ui-option[aria-disabled="true"] {
+  color: var(--ui-quiet);
+  cursor: default;
+}
+
+.ui-option-group {
+  padding: 8px 8px 4px;
+  color: var(--ui-quiet);
+  font-size: var(--ui-text-small);
+  line-height: 16px;
+}
+
+.ui-select-error {
+  display: block;
+  margin-top: 8px;
+  color: var(--ui-ink);
+  font-size: var(--ui-text-base);
+}
+
+.ui-select-error[hidden] {
+  display: none;
+}
+
+@media (forced-colors: active) {
+  .ui-field:focus,
+  .ui-combobox[aria-expanded="true"] {
+    border-color: Highlight;
+  }
+  .ui-option-active {
+    outline: 1px solid Highlight;
+    outline-offset: -1px;
+  }
+}
+
+.ui-button:active:not(:disabled) {
+  background: var(--ui-selected);
+}
+
+.ui-button.primary:active:not(:disabled) {
+  background: #2a2c30;
+  border-color: #2a2c30;
+}
+
+/* Touch targets: 44 px where the pointer is a finger. */
+@media (pointer: coarse) {
+  .ui-button,
+  .ui-field,
+  .ui-combobox,
+  input.ui-field {
+    min-height: 44px;
+    height: auto;
+  }
+}

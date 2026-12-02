@@ -91,6 +91,32 @@ pub struct Engine {
     pub current_season: u64,
     /// Learned rankers for full search and for typing, when trained models are present.
     pub models: [Option<std::sync::Arc<crate::ranker::Model>>; 2],
+    /// School names as typed (lowercase, spaces removed, plus a few common short forms) to the
+    /// caselist's school names, and each school's team codes.
+    pub schools: HashMap<String, Vec<String>>,
+    pub teams: HashMap<String, Vec<String>>,
+}
+
+/// What a query was read as, beyond its words: a school and some of its teams.
+#[derive(Clone, Debug, Default)]
+pub struct Reading {
+    pub text: String,
+    pub schools: Vec<String>,
+    pub teams: Vec<String>,
+    pub label: String,
+}
+
+/// "MichiganState" as "Michigan State".
+pub fn spaced(name: &str) -> String {
+    let mut out = String::new();
+    let chars: Vec<char> = name.chars().collect();
+    for (i, c) in chars.iter().enumerate() {
+        if i > 0 && c.is_uppercase() && (chars[i - 1].is_lowercase() || chars.get(i + 1).is_some_and(|n| n.is_lowercase()) && chars[i - 1].is_uppercase()) {
+            out.push(' ');
+        }
+        out.push(*c);
+    }
+    out
 }
 
 pub struct Hit {
@@ -122,6 +148,8 @@ impl Engine {
             weights: Weights::default(),
             current_season,
             models: [None, None],
+            schools: HashMap::new(),
+            teams: HashMap::new(),
         }
     }
 
@@ -213,10 +241,108 @@ impl Engine {
         out
     }
 
+    /// Every school and team in the caselist, so "emory gy" can be read as Emory GaYo.
+    pub fn set_teams(&mut self, pairs: &[(String, String)]) {
+        const SHORT: &[(&str, &str)] = &[("wake", "WakeForest"), ("berkeley", "UCBerkeley"), ("cal", "UCBerkeley"),
+            ("gtown", "Georgetown"), ("msu", "MichiganState"), ("unt", "NorthTexas"), ("usc", "SouthernCalifornia"),
+            ("csulb", "CSULongBeach"), ("utd", "UTD"), ("gmu", "GeorgeMason"), ("nu", "Northwestern")];
+        for (school, team) in pairs {
+            let key: String = school.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect();
+            let e = self.schools.entry(key).or_default();
+            if !e.contains(school) {
+                e.push(school.clone());
+            }
+            let t = self.teams.entry(school.clone()).or_default();
+            if !t.contains(team) {
+                t.push(team.clone());
+            }
+        }
+        // "DartmouthCollege" is also "dartmouth"
+        let keys: Vec<(String, Vec<String>)> = self.schools.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+        for (k, v) in keys {
+            for suffix in ["college", "university"] {
+                if let Some(base) = k.strip_suffix(suffix).filter(|b| b.len() >= 4) {
+                    let e = self.schools.entry(base.to_string()).or_default();
+                    for s in &v {
+                        if !e.contains(s) {
+                            e.push(s.clone());
+                        }
+                    }
+                }
+            }
+        }
+        for (short, school) in SHORT {
+            if self.teams.contains_key(*school) {
+                self.schools.entry(short.to_string()).or_insert_with(|| vec![school.to_string()]);
+            }
+        }
+    }
+
+    /// Reads a school, and a team by its code or its debaters' initials, out of a query:
+    /// "emory gy" is Emory's GaYo, "emory gayo" too, "emory g" while typing is every Emory team
+    /// whose code starts with G. A school alone counts only when it is the whole query, so
+    /// "texas v johnson" stays a text search.
+    pub fn interpret(&self, q: &str) -> Reading {
+        let words: Vec<&str> = q.split_whitespace().collect();
+        let typing = !q.ends_with(char::is_whitespace);
+        let norm = |w: &str| w.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect::<String>();
+        let plain = Reading { text: q.to_string(), ..Default::default() };
+        for i in 0..words.len() {
+            for span in [2usize, 1] {
+                if i + span > words.len() {
+                    continue;
+                }
+                let key: String = words[i..i + span].iter().map(|w| norm(w)).collect();
+                let Some(schools) = self.schools.get(&key) else { continue };
+                let rest_at = i + span;
+                let mut teams: Vec<String> = Vec::new();
+                let mut used = span;
+                if let Some(next) = words.get(rest_at) {
+                    let n = norm(next);
+                    let last = rest_at == words.len() - 1;
+                    for s in schools {
+                        for code in self.teams.get(s).into_iter().flatten() {
+                            let c = code.to_lowercase();
+                            let initials: String = c.chars().step_by(2).take(2).collect();
+                            let hit = if n.len() == 4 { c == n }
+                                else if n.len() <= 2 && last && typing { initials.starts_with(&n) || c.starts_with(&n) }
+                                else if n.len() == 2 { initials == n || c.starts_with(&n) }
+                                else { n.len() == 3 && last && typing && c.starts_with(&n) };
+                            if hit && !n.is_empty() {
+                                teams.push(format!("{s} {code}"));
+                            }
+                        }
+                    }
+                    if !teams.is_empty() {
+                        used += 1;
+                    }
+                }
+                let rest: Vec<&str> = words[..i].iter().chain(words[i + used..].iter()).copied().collect();
+                if teams.is_empty() && !rest.is_empty() {
+                    continue;
+                }
+                let mut text = rest.join(" ");
+                if !typing && !text.is_empty() {
+                    text.push(' ');
+                }
+                let label = if teams.is_empty() {
+                    schools.iter().map(|s| spaced(s)).collect::<Vec<_>>().join(", ")
+                } else {
+                    let codes: Vec<&str> = teams.iter().map(|t| t.rsplit(' ').next().unwrap_or("")).collect();
+                    format!("{} {}", spaced(&schools[0]), codes.join(", "))
+                };
+                return Reading { text, schools: if teams.is_empty() { schools.clone() } else { vec![] }, teams, label };
+            }
+        }
+        plain
+    }
+
     pub fn query(&mut self, q: &str, mode: Mode, fl: &Filters, all_words: bool) -> Option<Box<dyn Query>> {
         let words = tokens(&mut self.plain, q);
         if words.is_empty() {
-            return None;
+            // Only filters ("emory gy"): every card they allow, ranked by the prior alone.
+            let clauses = self.filters(fl);
+            return (!clauses.is_empty()).then(|| Box::new(BooleanQuery::new(clauses)) as Box<dyn Query>);
         }
         let typing = mode == Mode::Keystroke && !q.ends_with(char::is_whitespace);
         let only_stop = words.iter().all(|w| STOP.contains(&w.as_str()));
@@ -281,7 +407,7 @@ impl Engine {
     /// The top `limit` cards. With `rerank` and a trained model for the mode, the model re-orders
     /// the candidate pool it was trained on (the first `pool_size` by text score and prior).
     pub fn search(&mut self, searcher: &Searcher, q: &str, mode: Mode, fl: &Filters, limit: usize, rerank: bool) -> tantivy::Result<Vec<Hit>> {
-        let model = if rerank { self.models[(mode == Mode::Keystroke) as usize].clone() } else { None };
+        let model = if rerank && !tokens(&mut self.plain, q).is_empty() { self.models[(mode == Mode::Keystroke) as usize].clone() } else { None };
         let want = if model.is_some() { limit.max(crate::features::pool_size(mode)) } else { limit };
         let mut hits = self.run(searcher, q, mode, fl, want, true)?;
         // Too few with every word required: fill in with cards that match most words.
@@ -304,6 +430,21 @@ impl Engine {
 
     pub(crate) fn run(&mut self, searcher: &Searcher, q: &str, mode: Mode, fl: &Filters, limit: usize, all: bool) -> tantivy::Result<Vec<Hit>> {
         let Some(query) = self.query(q, mode, fl, all) else { return Ok(vec![]) };
+        if tokens(&mut self.plain, q).is_empty() {
+            // Browsing by filters alone: no text score to cut candidates by, so the prior ranks
+            // everything the filters allow.
+            let prior = self.prior_fn();
+            let collector = TopDocs::with_limit(limit).tweak_score(move |seg: &SegmentReader| {
+                let f = prior(seg);
+                move |doc: DocId, score: Score| f(doc, score)
+            });
+            let mut out = Vec::new();
+            for (score, addr) in searcher.search(&*query, &collector)? {
+                let cid = searcher.segment_reader(addr.segment_ord).fast_fields().u64("cid")?.first(addr.doc_id).unwrap_or(0);
+                out.push(Hit { cid, score, text: 1.0, addr });
+            }
+            return Ok(out);
+        }
         // Candidates by text score alone, which lets the index skip whole blocks, then the
         // prior re-ranks them. The learned ranker slots in at the same place.
         let top = searcher.search(&*query, &TopDocs::with_limit(CANDIDATES.max(limit)))?;

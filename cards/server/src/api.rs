@@ -26,7 +26,7 @@ use tantivy::{Index, IndexReader, ReloadPolicy};
 
 use crate::indexer::inflate;
 use crate::schema;
-use crate::search::{Engine, Filters, Mode};
+use crate::search::{spaced, Engine, Filters, Mode, Reading};
 
 pub struct App {
     cache: std::sync::Mutex<HashMap<String, (Arc<str>, u128)>>,
@@ -70,6 +70,13 @@ pub fn load(db: PathBuf, index_dir: PathBuf) -> Result<App> {
     p.push(None); // cluster ids start at 1
     p.extend(previews);
     let mut engine = Engine::new(fields, &aliases, current);
+    let pairs: Vec<(String, String)> = {
+        let c = Connection::open_with_flags(&db, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        let mut st = c.prepare("SELECT DISTINCT school, team FROM docs WHERE school IS NOT NULL AND team IS NOT NULL")?;
+        let rows = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        rows
+    };
+    engine.set_teams(&pairs);
     // Learned rankers, if trained: models/ranker-full.txt and models/ranker-keystroke.txt.
     let models = std::env::var("CARDSEARCH_MODELS").unwrap_or_else(|_| "server/models".into());
     for (i, name) in ["full", "keystroke"].iter().enumerate() {
@@ -106,7 +113,7 @@ fn filters(q: &HashMap<String, String>) -> Filters {
 }
 
 /// Runs a search and returns the response body, previews spliced in as stored.
-pub fn run_search(app: &App, q: &str, mode: Mode, fl: &Filters, limit: usize) -> Result<(String, u128)> {
+pub fn run_search(app: &App, q: &str, mode: Mode, fl: &Filters, limit: usize, extra: &str) -> Result<(String, u128)> {
     let t0 = Instant::now();
     let searcher = app.reader.searcher();
     let hits = ENGINE.with(|e| {
@@ -127,7 +134,7 @@ pub fn run_search(app: &App, q: &str, mode: Mode, fl: &Filters, limit: usize) ->
         }
     }
     let took = t0.elapsed().as_micros();
-    body.push_str(&format!("],\"scores\":{},\"took_us\":{}}}", serde_json::to_string(&hits.iter().map(|h| h.score).collect::<Vec<_>>())?, took));
+    body.push_str(&format!("],\"scores\":{}{extra},\"took_us\":{}}}", serde_json::to_string(&hits.iter().map(|h| h.score).collect::<Vec<_>>())?, took));
     Ok((body, took))
 }
 
@@ -163,8 +170,16 @@ fn respond(app: &App, q: &HashMap<String, String>, mode: Mode, limit: usize) -> 
     if let Some((body, _)) = use_cache.then(|| app.cache.lock().unwrap().get(&key).cloned()).flatten() {
         return json_response(body.to_string(), t0.elapsed().as_micros());
     }
-    let text = q.get("q").cloned().unwrap_or_default();
-    match run_search(app, &text, mode, &filters(q), limit) {
+    let raw = q.get("q").cloned().unwrap_or_default();
+    let mut fl = filters(q);
+    // A school or team named in the query becomes a filter, unless the reading was dismissed.
+    let reading = if q.get("raw").is_some_and(|v| v == "1") { Reading { text: raw.clone(), ..Default::default() } } else { app.engine.interpret(&raw) };
+    fl.schools.extend(reading.schools.iter().cloned());
+    fl.teams.extend(reading.teams.iter().cloned());
+    let extra = if reading.label.is_empty() { String::new() } else {
+        format!(",\"reading\":{}", json!({"label": reading.label, "text": reading.text, "teams": reading.teams, "schools": reading.schools}))
+    };
+    match run_search(app, &reading.text, mode, &fl, limit, &extra) {
         Ok((body, took)) => {
             let mut c = app.cache.lock().unwrap();
             if c.len() >= CACHE_MAX {
@@ -267,6 +282,38 @@ async fn features(State(app): State<Arc<App>>, Query(q): Query<HashMap<String, S
     }
 }
 
+/// What the filter menus list: schools, seasons, and the most-cut authors.
+async fn facets(State(app): State<Arc<App>>) -> Response {
+    let t0 = Instant::now();
+    let searcher = app.reader.searcher();
+    let mut authors: HashMap<String, u64> = HashMap::new();
+    for seg in searcher.segment_readers() {
+        if let Ok(inv) = seg.inverted_index(app.engine.fields.author) {
+            if let Ok(mut stream) = inv.terms().stream() {
+                while stream.advance() {
+                    let name = String::from_utf8_lossy(stream.key()).to_string();
+                    *authors.entry(name).or_default() += stream.value().doc_freq as u64;
+                }
+            }
+        }
+    }
+    let mut authors: Vec<(String, u64)> = authors.into_iter().filter(|(a, n)| *n >= 3 && a.len() > 1).collect();
+    authors.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+    authors.truncate(500);
+    let title = |s: &str| s.split(' ').map(|w| { let mut c = w.chars(); c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default() }).collect::<Vec<_>>().join(" ");
+    let mut authors: Vec<Value> = authors.into_iter().map(|(a, n)| json!([a.clone(), title(&a), n])).collect();
+    authors.sort_by(|a, b| a[1].as_str().cmp(&b[1].as_str()));
+    let schools = with_db(&app.db, |c| {
+        let mut st = c.prepare_cached("SELECT school, COUNT(*) FROM docs WHERE school IS NOT NULL GROUP BY school ORDER BY school")?;
+        let rows = st.query_map([], |r| Ok(json!([r.get::<_, String>(0)?, spaced(&r.get::<_, String>(0)?), r.get::<_, i64>(1)?])))?.collect::<rusqlite::Result<Vec<_>>>();
+        rows
+    });
+    match schools {
+        Ok(schools) => json_response(json!({"schools": schools, "authors": authors}).to_string(), t0.elapsed().as_micros()),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    }
+}
+
 async fn card(State(app): State<Arc<App>>, Path(cid): Path<i64>) -> Response {
     let t0 = Instant::now();
     match card_json(&app.db, cid) {
@@ -308,6 +355,7 @@ pub async fn serve(db: PathBuf, index_dir: PathBuf, port: u16) -> Result<()> {
         .route("/api/card/{id}", get(card))
         .route("/api/doc/{id}", get(doc))
         .route("/api/features", get(features))
+        .route("/api/facets", get(facets))
         .fallback_service(tower_http::services::ServeDir::new(web))
         .layer(tower_http::compression::CompressionLayer::new())
         .with_state(app);
@@ -320,7 +368,14 @@ pub async fn serve(db: PathBuf, index_dir: PathBuf, port: u16) -> Result<()> {
 pub fn cli_query(db: PathBuf, index_dir: PathBuf, q: &str) -> Result<()> {
     let app = load(db, index_dir)?;
     for mode in [Mode::Keystroke, Mode::Full] {
-        let (body, took) = run_search(&app, q, mode, &Filters::default(), 10)?;
+        let r = app.engine.interpret(q);
+        let mut fl = Filters::default();
+        fl.schools = r.schools.clone();
+        fl.teams = r.teams.clone();
+        if !r.label.is_empty() {
+            println!("read as {} with text {:?}", r.label, r.text);
+        }
+        let (body, took) = run_search(&app, &r.text, mode, &fl, 10, "")?;
         let v: Value = serde_json::from_str(&body)?;
         println!("{mode:?} {q:?}: {} hits in {:.2} ms", v["hits"].as_array().map_or(0, |a| a.len()), took as f64 / 1000.0);
         for (h, s) in v["hits"].as_array().into_iter().flatten().zip(v["scores"].as_array().into_iter().flatten()) {

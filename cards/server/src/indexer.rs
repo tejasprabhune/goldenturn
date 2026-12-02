@@ -142,7 +142,8 @@ pub fn run(db: &Path, out: &Path) -> Result<()> {
     let mut st = conn.prepare(
         "SELECT k.id, k.n_teams, k.top_teams, k.max_depth, k.n_elims, k.last_season,
                 c.tag, c.cite_short, c.cite_text, c.author, c.year, c.body_text, c.underlined,
-                c.runs, c.pocket, c.hat, c.block, d.season
+                c.runs, c.pocket, c.hat, c.block, d.season, d.school, d.team, d.side, d.tournament,
+                d.round
          FROM clusters k JOIN cards c ON c.id = k.rep_card JOIN docs d ON d.id = c.doc_id
          ORDER BY k.id",
     )?;
@@ -224,6 +225,10 @@ pub fn run(db: &Path, out: &Path) -> Result<()> {
             "id": cid, "tag": tag, "cite": cite_short, "rest": rest,
             "path": path_of(&[&heads[0], &heads[1], &heads[2]]),
             "snip": snippet(&runs, SNIP_CHARS), "season": r.get::<_, i64>(17)?,
+            // whose reading this is: the team, side and round of the version shown
+            "team": format!("{} {}", r.get::<_, Option<String>>(18)?.unwrap_or_default(), r.get::<_, Option<String>>(19)?.unwrap_or_default()).trim().to_string(),
+            "side": r.get::<_, Option<String>>(20)?,
+            "round": format!("{} {}", r.get::<_, Option<String>>(21)?.unwrap_or_default(), r.get::<_, Option<String>>(22)?.unwrap_or_default()).trim().to_string(),
         });
         writeln!(previews, "{}", serde_json::to_string(&preview)?)?;
         n += 1;
