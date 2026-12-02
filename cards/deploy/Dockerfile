@@ -7,7 +7,8 @@ COPY serve.db /app/data/serve.db
 COPY index /app/data/index
 COPY web /app/web
 COPY aliases.txt /app/aliases.txt
+COPY models /app/models
 COPY cardsearch /app/cardsearch
-ENV CARDSEARCH_WEB=/app/web CARDSEARCH_ALIASES=/app/aliases.txt
+ENV CARDSEARCH_WEB=/app/web CARDSEARCH_ALIASES=/app/aliases.txt CARDSEARCH_MODELS=/app/models
 EXPOSE 8080
 CMD ["/app/cardsearch", "serve", "--db", "/app/data/serve.db", "--index", "/app/data/index", "--port", "8080"]

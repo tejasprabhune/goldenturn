@@ -19,7 +19,8 @@ build)
   ctx="$DATA/deploy"
   cp "$ROOT/deploy/Dockerfile" "$ROOT/server/aliases.txt" "$ctx/"
   cp "$ROOT/server/target/release/cardsearch" "$ctx/"
-  rm -rf "$ctx/web" "$ctx/index" && cp -r "$ROOT/web" "$ctx/web" && cp -r "$DATA/index" "$ctx/index"
+  rm -rf "$ctx/web" "$ctx/index" "$ctx/models"
+  cp -r "$ROOT/web" "$ctx/web" && cp -r "${INDEX:-$DATA/index}" "$ctx/index" && cp -r "$ROOT/server/models" "$ctx/models"
   az acr build --registry "$ACR" --image "cardsearch:$TAG" --file "$ctx/Dockerfile" "$ctx" --no-logs
   ;;
 app)
