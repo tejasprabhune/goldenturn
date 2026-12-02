@@ -51,8 +51,8 @@ pub fn build() -> (Schema, Fields) {
     let f = Fields {
         cid: s.add_u64_field("cid", FAST),
         tag: s.add_text_field("tag", text(STEMMED, true)),
-        tags: s.add_text_field("tags", text(STEMMED, false)),
-        heads: s.add_text_field("heads", text(STEMMED, false)),
+        tags: s.add_text_field("tags", text(STEMMED, true)),
+        heads: s.add_text_field("heads", text(STEMMED, true)),
         cite: s.add_text_field("cite", text(PLAIN, false)),
         underlined: s.add_text_field("underlined", text(STEMMED, false)),
         body: s.add_text_field("body", text(STEMMED, false)),

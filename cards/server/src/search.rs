@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::ops::Bound;
 
 use tantivy::collector::TopDocs;
-use tantivy::query::{BooleanQuery, BoostQuery, Occur, Query, RangeQuery, TermQuery};
+use tantivy::query::{BooleanQuery, BoostQuery, Occur, PhrasePrefixQuery, PhraseQuery, Query, RangeQuery, TermQuery};
 use tantivy::schema::{Field, IndexRecordOption};
 use tantivy::tokenizer::TextAnalyzer;
 use tantivy::{DocId, Score, Searcher, SegmentReader, Term};
@@ -46,6 +46,7 @@ pub struct Weights {
     pub body: f32,
     pub prefix: f32,
     pub alias: f32,
+    pub phrase: f32,
     pub prior_teams: f32,
     pub prior_top: f32,
     pub prior_depth: f32,
@@ -63,6 +64,7 @@ impl Default for Weights {
             body: 0.5,
             prefix: 2.0,
             alias: 0.9,
+            phrase: 2.0,
             prior_teams: 0.15,
             prior_top: 0.12,
             prior_depth: 0.04,
@@ -222,6 +224,29 @@ impl Engine {
             }
             let occur = if all_words { Occur::Must } else { Occur::Should };
             clauses.push((occur, self.word(w, partial, mode)));
+        }
+        // The words together, in order, in a tag or heading ("cap k" as a block titled Cap K):
+        // a bonus on top of each word matching on its own.
+        let content: Vec<&String> = words.iter().filter(|w| !STOP.contains(&w.as_str())).collect();
+        if content.len() >= 2 {
+            let mut stems: Vec<String> = Vec::new();
+            for (i, w) in content.iter().enumerate() {
+                if typing && i == content.len() - 1 {
+                    stems.push(w.to_string());
+                } else {
+                    stems.extend(tokens(&mut self.stem, w));
+                }
+            }
+            let f = self.fields;
+            for (field, boost) in [(f.heads, 1.25), (f.tag, 1.0), (f.tags, 0.75)] {
+                let terms: Vec<Term> = stems.iter().map(|s| Term::from_field_text(field, s)).collect();
+                let q: Box<dyn Query> = if typing {
+                    Box::new(PhrasePrefixQuery::new(terms))
+                } else {
+                    Box::new(PhraseQuery::new(terms))
+                };
+                clauses.push((Occur::Should, Box::new(BoostQuery::new(q, self.weights.phrase * boost))));
+            }
         }
         Some(Box::new(BooleanQuery::new(clauses)))
     }
