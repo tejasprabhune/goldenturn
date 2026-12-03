@@ -488,9 +488,17 @@ async function openDoc(c) {
 
   const text = $('doctext'), pane = $('docpane'), nav = docEl.querySelector('.outline');
   const view = { before: start, after: end };
+  // Drawing above what is on screen pushes it down; move the scroll by exactly as much, so a
+  // jump or the reader's place never drifts back toward the opened card. The browser's own
+  // scroll anchoring does this too, but not at the very top of the pane.
+  const above = html => {
+    const h = pane.scrollHeight;
+    text.insertAdjacentHTML('afterbegin', html);
+    pane.scrollTop += pane.scrollHeight - h;
+  };
   // Draw every piece from what is shown up to piece p (and a little past it).
   const reach = p => {
-    if (p < view.before) { text.insertAdjacentHTML('afterbegin', out.slice(p, view.before).map(x => x.html).join('')); view.before = p; }
+    if (p < view.before) { above(out.slice(p, view.before).map(x => x.html).join('')); view.before = p; }
     if (p >= view.after) { const e = Math.min(out.length, p + 30); text.insertAdjacentHTML('beforeend', out.slice(view.after, e).map(x => x.html).join('')); view.after = e; }
   };
   // The row for block i, or its nearest shown ancestor if a closed branch hides it.
@@ -542,7 +550,7 @@ async function openDoc(c) {
   const step = () => {
     if (!document.contains(text)) return;
     if (view.after < out.length) { const e = Math.min(out.length, view.after + 60); text.insertAdjacentHTML('beforeend', out.slice(view.after, e).map(p => p.html).join('')); view.after = e; }
-    if (view.before > 0) { const s = Math.max(0, view.before - 60); text.insertAdjacentHTML('afterbegin', out.slice(s, view.before).map(p => p.html).join('')); view.before = s; }
+    if (view.before > 0) { const s = Math.max(0, view.before - 60); above(out.slice(s, view.before).map(p => p.html).join('')); view.before = s; }
     if (view.before > 0 || view.after < out.length) idle(step);
   };
   idle(step);
