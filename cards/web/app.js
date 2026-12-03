@@ -1,4 +1,4 @@
-// card search: search as you type, a card pane, the opt-in Data panel, a card inside its
+// golden turn cards: search as you type, a card pane, the opt-in Data panel, a card inside its
 // document, and a cart that downloads as one .docx. No framework: every keystroke is one
 // fetch on a warm connection and one innerHTML.
 
@@ -12,7 +12,7 @@ const BASE = location.pathname.endsWith('/') ? location.pathname : location.path
 const api = path => ORIGIN + 'api/' + path;
 
 document.body.insertAdjacentHTML('afterbegin', `<div class="top">
-  <a class="mark" href="./" id="home">card search</a>
+  <a class="mark" href="./" id="home" aria-label="golden turn cards"><span class="wordmark">golden turn</span><span class="product">cards</span></a>
   <label class="q"><svg class="ui-icon" aria-hidden="true"><use href="#ui-search-16"/></svg><input id="q" autocomplete="off" spellcheck="false" placeholder="Search cards, or a team like emory gy" autofocus><span class="hint">NDT-CEDA</span></label>
   <button class="ui-button" id="cartbtn">Cart <span class="count" id="cartn">0</span></button>
 </div>

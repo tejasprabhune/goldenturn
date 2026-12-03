@@ -2,6 +2,7 @@
 @import url('ui/controls.css');
 @font-face{font-family:'UI Sans';src:url('fonts/UISans-Regular.woff2') format('woff2');font-weight:400;font-display:swap}
 @font-face{font-family:'UI Sans';src:url('fonts/UISans-Bold.woff2') format('woff2');font-weight:600 700;font-display:swap}
+@font-face{font-family:'PP Editorial New';src:url('https://goldenturn.org/fonts/PPEditorialNew-Ultralight.woff2') format('woff2');font-weight:100 500;font-display:swap}
 @font-face{font-family:'JetBrains Mono';src:url('fonts/JetBrainsMono-Regular.woff2') format('woff2');font-weight:400;font-display:swap}
 /* The design system's tokens, on a white page: card text is CardMirror's, the controls are web/ui's. */
 :root{--ui-paper:#fff;--card:Calibri,Carlito,'Helvetica Neue',sans-serif;--soft:#f7f7f8;--box:#333;--c1:#0891b2;--c2:#d97706;--grid:#dcdcd8;--z:1}
@@ -14,8 +15,13 @@ kbd{font:11px/1 var(--ui-mono);padding:2px 4px;border:1px solid var(--ui-line);b
 .ui-button[aria-pressed="true"]{background:var(--ui-selected)}
 .icon-btn{display:inline-grid;place-items:center;width:28px;height:28px;border:0;border-radius:var(--ui-control-radius);background:transparent;color:var(--ui-ink);cursor:pointer;padding:0}
 .icon-btn:hover{background:var(--ui-surface)}
-.top{display:grid;grid-template-columns:200px 1fr auto;gap:24px;align-items:center;padding:14px 28px;border-bottom:1px solid var(--ui-line)}
-.mark{font-size:var(--ui-text-nav);color:var(--ui-ink);text-decoration:none;letter-spacing:var(--ui-tracking-head)}
+.top{display:grid;grid-template-columns:auto 1fr auto;gap:24px;align-items:center;padding:14px 28px;border-bottom:1px solid var(--ui-line)}
+/* The name: goldenturn's wordmark (PP Editorial New, ultralight, gold with an ink edge) and the
+   product after it as live text at the same size in quiet ink, sharing its baseline, a word
+   space apart, the way a product name follows a logo. */
+.mark{display:inline-flex;align-items:baseline;gap:.28em;font-size:30px;line-height:1;text-decoration:none;white-space:nowrap}
+.mark .wordmark{font-family:'PP Editorial New',Georgia,serif;font-weight:300;color:#fdd85d;letter-spacing:-.02em;text-shadow:.5px 0 0 #17150f,-.5px 0 0 #17150f,0 .5px 0 #17150f,0 -.5px 0 #17150f}
+.mark .product{font-family:var(--ui-font);font-size:1em;color:var(--ui-quiet);letter-spacing:var(--ui-tracking-head)}
 .q{display:flex;align-items:center;gap:10px;height:40px;padding:0 12px;border:1px solid var(--ui-line);border-radius:var(--ui-control-radius)}
 .q:focus-within{border-color:var(--ui-focus)}
 .q .ui-icon{color:var(--ui-quiet)}
