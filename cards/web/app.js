@@ -5,10 +5,45 @@
 import { cardsDocx, save } from './docx.js';
 import { installControls } from './ui/controls.js';
 
+// Where the app is served from (its API, icons and fonts) and where the page lives. They differ
+// on goldenturn.org/cards, which loads this script from the server's own address.
+const ORIGIN = new URL('.', import.meta.url).href;
+const BASE = location.pathname.endsWith('/') ? location.pathname : location.pathname.replace(/[^/]*$/, '');
+const api = path => ORIGIN + 'api/' + path;
+
+document.body.insertAdjacentHTML('afterbegin', `<div class="top">
+  <a class="mark" href="./" id="home">card search</a>
+  <label class="q"><svg class="ui-icon" aria-hidden="true"><use href="#ui-search-16"/></svg><input id="q" autocomplete="off" spellcheck="false" placeholder="Search cards, or a team like emory gy" autofocus><span class="hint">NDT-CEDA</span></label>
+  <button class="ui-button" id="cartbtn">Cart <span class="count" id="cartn">0</span></button>
+</div>
+<div class="bar" id="filters">
+  <span class="reading" id="reading" hidden><span id="readinglabel"></span><button class="icon-btn" id="readingx" aria-label="Search the words instead" title="Search the words instead"><svg class="ui-icon" aria-hidden="true"><use href="#ui-close-16"/></svg></button></span>
+  <button class="ui-button" data-f="top" aria-pressed="false">Top teams</button>
+  <button class="ui-button" data-f="elim" aria-pressed="false">Elims</button>
+  <select data-f="season" aria-label="Season"><option value="">All seasons</option><option value="2026">2026-27</option><option value="2025">2025-26</option></select>
+  <select data-f="since" aria-label="Since" id="since"><option value="">Any year</option></select>
+  <select data-f="side" aria-label="Side"><option value="">Either side</option><option value="Aff">Aff</option><option value="Neg">Neg</option></select>
+  <select data-f="school" aria-label="School" id="school"><option value="">Any school</option></select>
+  <select data-f="author" aria-label="Author" id="author"><option value="">Any author</option></select>
+</div>
+<div class="main" id="main">
+  <div class="results" id="results"><div class="empty">Type to search 85,842 cards from 10,598 NDT-CEDA round docs.</div></div>
+  <div class="pane" id="pane"></div>
+</div>
+<div class="docmain" id="docview" hidden></div>
+<div id="cart" hidden></div>`);
+// The icon sprite is inlined: a <use> can only point into a same-origin file.
+fetch(ORIGIN + 'icons.svg').then(r => r.text()).then(svg => {
+  const holder = document.createElement('div');
+  holder.hidden = true;
+  holder.innerHTML = svg;
+  document.body.prepend(holder);
+});
+
 const $ = id => document.getElementById(id);
 const qEl = $('q'), resultsEl = $('results'), paneEl = $('pane'), docEl = $('docview');
 const esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-const icon = name => `<svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#ui-${name}-16"/></svg>`;
+const icon = name => `<svg class="ui-icon" aria-hidden="true"><use href="#ui-${name}-16"/></svg>`;
 
 const HL = { yellow: '#ffff00', green: '#00ff00', cyan: '#00ffff', magenta: '#ff00ff', blue: '#0000ff',
   red: '#ff0000', darkBlue: '#000080', darkCyan: '#008080', darkGreen: '#008000', darkMagenta: '#800080',
@@ -73,7 +108,7 @@ function params(extra = {}) {
   return p;
 }
 function setUrl(push, extra) {
-  const url = '/?' + params(extra).toString();
+  const url = BASE + '?' + params(extra).toString();
   if (url === location.pathname + location.search) return;
   const st = { view: extra?.doc ? 'doc' : 'search', fromSearch: !!(push && extra?.doc) };
   if (push) history.pushState(st, '', url);
@@ -117,7 +152,7 @@ async function search(full = false) {
     // Earlier requests are left to finish rather than aborted: an abort on HTTP/1.1 closes the
     // connection and the next keystroke pays to reopen it. Their answers still fill the cache;
     // the sequence check below keeps a stale one off the screen.
-    const r = await fetch(`/api/${full ? 'search' : 'suggest'}?${qs}`);
+    const r = await fetch(api(`${full ? 'search' : 'suggest'}?${qs}`));
     data = await r.json();
     if (state.cache.size > 500) state.cache.clear();
     state.cache.set(key, data);
@@ -176,7 +211,7 @@ function setFocus(i) {
 }
 
 function card(id) {
-  if (!state.cards.has(id)) state.cards.set(id, fetch(`/api/card/${id}`).then(r => r.json()));
+  if (!state.cards.has(id)) state.cards.set(id, fetch(api(`card/${id}`)).then(r => r.json()));
   return state.cards.get(id);
 }
 
@@ -371,7 +406,7 @@ $('cartbtn').addEventListener('click', renderCart);
 // is ever split; the pieces around the card are drawn first and the rest follow in idle time,
 // the browser's scroll anchoring keeping the card in place as they arrive.
 function docBlocks(id) {
-  if (!state.docs.has(id)) state.docs.set(id, fetch(`/api/doc/${id}`).then(r => r.json()));
+  if (!state.docs.has(id)) state.docs.set(id, fetch(api(`doc/${id}`)).then(r => r.json()));
   return state.docs.get(id);
 }
 
@@ -481,7 +516,7 @@ $('home').addEventListener('click', ev => {
   ev.preventDefault();
   qEl.value = ''; state.raw = false; state.lastText = '';
   closeDoc();
-  history.pushState({ view: 'search' }, '', '/');
+  history.pushState({ view: 'search' }, '', BASE);
   renderEmpty();
   state.pushNext = true;
   qEl.focus();
@@ -505,14 +540,14 @@ $('filters').addEventListener('change', ev => {
 const sinceEl = $('since');
 for (let y = new Date().getFullYear(); y >= 2000; y--) sinceEl.add(new Option(`Since ${y}`, String(y)));
 for (const y of [1990, 1980, 1970]) sinceEl.add(new Option(`Since ${y}`, String(y)));
-fetch('/api/facets').then(r => r.json()).then(f => {
+fetch(api('facets')).then(r => r.json()).then(f => {
   for (const [value, label] of f.schools) $('school').add(new Option(label, value));
   for (const [value, label] of f.authors) $('author').add(new Option(label, value));
   const p = new URLSearchParams(location.search);
   if (p.get('school')) $('school').value = p.get('school');
   if (p.get('author')) $('author').value = p.get('author');
 });
-installControls(document, { iconURL: '/icons.svg', selectsOnly: true });
+installControls(document, { iconURL: '', selectsOnly: true });
 
 qEl.addEventListener('input', () => { state.raw = false; search(); });
 document.addEventListener('keydown', ev => {

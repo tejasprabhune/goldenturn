@@ -361,6 +361,16 @@ pub async fn serve(db: PathBuf, index_dir: PathBuf, port: u16) -> Result<()> {
         .route("/healthz", get(|| async { "ok" }))
         .fallback_service(tower_http::services::ServeDir::new(web))
         .layer(tower_http::compression::CompressionLayer::new())
+        // goldenturn.org/cards loads the script, styles, fonts and API from here.
+        .layer(
+            tower_http::cors::CorsLayer::new()
+                .allow_methods([axum::http::Method::GET, axum::http::Method::HEAD])
+                .allow_origin(tower_http::cors::AllowOrigin::predicate(|origin: &HeaderValue, _| {
+                    let o = origin.as_bytes();
+                    o == b"https://goldenturn.org" || o == b"https://www.goldenturn.org"
+                        || o.starts_with(b"http://localhost:") || o.starts_with(b"http://127.0.0.1:")
+                })),
+        )
         .with_state(app);
     let listener = tokio::net::TcpListener::bind(("0.0.0.0", port)).await?;
     eprintln!("listening on :{port}");
