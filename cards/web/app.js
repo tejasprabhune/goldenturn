@@ -410,16 +410,19 @@ function docBlocks(id) {
   return state.docs.get(id);
 }
 
+// The document cut into whole pieces (a heading, or a card with all its paragraphs), with the
+// piece each heading or tag starts, so the outline can draw up to any of them before jumping.
 function pieces(blocks, c) {
-  const out = [];
+  const out = [], at = new Map();
   let tags = -1, target = -1;
   blocks.forEach(([role, runs], i) => {
     const text = runs.map(r => r[0]).join('');
-    if (role >= 1 && role <= 3) out.push({ html: `<h${role} id="b${i}">${esc(text)}</h${role}>`, head: true });
+    if (role >= 1 && role <= 3) { at.set(i, out.length); out.push({ html: `<h${role} id="b${i}">${esc(text)}</h${role}>`, head: true }); }
     else if (role === 4) {
       tags++;
       const here = tags === c.idx;
       if (here) target = out.length;
+      at.set(i, out.length);
       out.push({ html: `<div class="dc${here ? ' target' : ''}" id="b${i}"><h4>${esc(text)}</h4>`, open: true });
     } else {
       const last = out.at(-1);
@@ -428,7 +431,28 @@ function pieces(blocks, c) {
     }
   });
   for (const p of out) if (p.open) p.html += '</div>';
-  return { out, target };
+  return { out, at, target };
+}
+
+// The outline as CardMirror's navigation draws it: pockets, hats and blocks, with each card's
+// tag under its block. Pockets and hats start open; of the blocks, only the one holding the
+// opened card does.
+function outlineTree(blocks) {
+  const root = { level: 0, kids: [] }, stack = [root];
+  blocks.forEach(([role, runs], i) => {
+    if (role < 1 || role > 4) return;
+    const node = { i, level: role, text: runs.map(r => r[0]).join('').trim(), kids: [], parent: null };
+    while (stack.length > 1 && stack.at(-1).level >= role) stack.pop();
+    node.parent = stack.at(-1);
+    node.parent.kids.push(node);
+    stack.push(node);
+  });
+  return root;
+}
+function outlineHtml(nodes, open) {
+  return '<ul>' + nodes.map(n => `<li class="o${n.level}${open.has(n) ? ' open' : ''}" data-b="${n.i}"><div class="orow">` +
+    (n.kids.length ? `<button class="tw" tabindex="-1" aria-label="Show or hide">${icon('chevron-down')}</button>` : '<span class="tw"></span>') +
+    `<span class="otext">${esc(n.text) || '&nbsp;'}</span></div>${n.kids.length ? outlineHtml(n.kids, open) : ''}</li>`).join('') + '</ul>';
 }
 
 async function openDoc(c) {
@@ -437,14 +461,19 @@ async function openDoc(c) {
   state.docCard = c;
   const blocks = await docBlocks(c.doc.id);
   if (state.docCard !== c) return;
-  const { out, target } = pieces(blocks, c);
+  const { out, at, target } = pieces(blocks, c);
   let start = Math.max(0, target);
   while (start > 0 && !out[start].head && target - start < 20) start--;
   const end = Math.min(out.length, Math.max(target, 0) + 30);
-  const outline = blocks.map(([role, runs], i) => role >= 1 && role <= 3
-    ? `<a class="l${role}" href="#b${i}">${esc(runs.map(r => r[0]).join('')) || '&nbsp;'}</a>` : '').join('');
+  const tree = outlineTree(blocks);
+  const open = new Set();
+  const walk = n => { for (const k of n.kids) { if (k.level <= 2) open.add(k); walk(k); } };
+  walk(tree);
+  const targetBlock = [...at].find(([, p]) => p === target)?.[0];
+  const find = (n, i) => { for (const k of n.kids) { if (k.i === i) return k; const f = find(k, i); if (f) return f; } return null; };
+  for (let n = find(tree, targetBlock)?.parent; n && n.level; n = n.parent) open.add(n);
   const d = c.doc;
-  docEl.innerHTML = `<nav class="outline">${outline}</nav><div class="pane" id="docpane">
+  docEl.innerHTML = `<nav class="outline">${outlineHtml(tree.kids, open)}</nav><div class="pane" id="docpane">
 <div class="acts"><button class="ui-button" data-doc="back">${icon('arrow-left')}Results <kbd>esc</kbd></button><span class="grow"></span>${zoomControl()}
 <button class="ui-button primary" data-act="cart">Add card to cart <kbd>a</kbd></button>
 <button class="ui-button" data-act="download">${icon('arrow-down')}Download card <kbd>d</kbd></button></div>
@@ -455,19 +484,66 @@ async function openDoc(c) {
   $('main').hidden = true;
   docEl.hidden = false;
   docEl.querySelector('.target')?.scrollIntoView({ block: 'start' });
-  const tid = Number(docEl.querySelector('.target')?.id.slice(1) ?? -1);
-  const above = [...docEl.querySelectorAll('.outline a')].filter(a => Number(a.getAttribute('href').slice(2)) <= tid).pop();
-  above?.classList.add('here');
-  above?.scrollIntoView({ block: 'center' });
   afterPaint(() => window.__lat.doc = (window.__lat.doc || []).concat(performance.now() - t0));
-  const text = $('doctext');
+
+  const text = $('doctext'), pane = $('docpane'), nav = docEl.querySelector('.outline');
+  const view = { before: start, after: end };
+  // Draw every piece from what is shown up to piece p (and a little past it).
+  const reach = p => {
+    if (p < view.before) { text.insertAdjacentHTML('afterbegin', out.slice(p, view.before).map(x => x.html).join('')); view.before = p; }
+    if (p >= view.after) { const e = Math.min(out.length, p + 30); text.insertAdjacentHTML('beforeend', out.slice(view.after, e).map(x => x.html).join('')); view.after = e; }
+  };
+  // The row for block i, or its nearest shown ancestor if a closed branch hides it.
+  const rowFor = i => {
+    let li = nav.querySelector(`li[data-b="${i}"]`);
+    for (let p = li?.parentElement.closest('li'); p; p = p.parentElement.closest('li')) if (!p.classList.contains('open')) li = p;
+    return li;
+  };
+  let here = null;
+  const mark = (i, reveal) => {
+    const li = rowFor(i);
+    if (!li || li === here) return;
+    here?.classList.remove('here');
+    li.classList.add('here');
+    here = li;
+    if (reveal) li.querySelector('.orow').scrollIntoView({ block: 'nearest' });
+  };
+  if (targetBlock != null) { mark(targetBlock, false); here?.querySelector('.orow').scrollIntoView({ block: 'center' }); }
+
+  nav.addEventListener('click', ev => {
+    const li = ev.target.closest('li');
+    if (!li) return;
+    if (ev.target.closest('.tw')) { li.classList.toggle('open'); return; }
+    const i = Number(li.dataset.b);
+    reach(at.get(i));
+    document.getElementById('b' + i)?.scrollIntoView({ block: 'start' });
+    if (li.querySelector('ul') && !li.classList.contains('open')) li.classList.add('open');
+    mark(i, false);
+  });
+  // The outline follows the reading position: the last heading or tag above the top of the pane.
+  let ticking = false;
+  pane.addEventListener('scroll', () => {
+    if (ticking) return;
+    ticking = true;
+    requestAnimationFrame(() => {
+      ticking = false;
+      const top = pane.getBoundingClientRect().top + 100;
+      const els = text.querySelectorAll('h1[id],h2[id],h3[id],.dc[id]');
+      let last = els[0];
+      for (const el of els) {
+        if (el.getBoundingClientRect().top > top) break;
+        last = el;
+      }
+      if (last) mark(Number(last.id.slice(1)), true);
+    });
+  });
+
   const idle = window.requestIdleCallback || (f => setTimeout(f, 1));
-  let before = start, after = end;
   const step = () => {
     if (!document.contains(text)) return;
-    if (after < out.length) { text.insertAdjacentHTML('beforeend', out.slice(after, after + 60).map(p => p.html).join('')); after += 60; }
-    if (before > 0) { const s = Math.max(0, before - 60); text.insertAdjacentHTML('afterbegin', out.slice(s, before).map(p => p.html).join('')); before = s; }
-    if (before > 0 || after < out.length) idle(step);
+    if (view.after < out.length) { const e = Math.min(out.length, view.after + 60); text.insertAdjacentHTML('beforeend', out.slice(view.after, e).map(p => p.html).join('')); view.after = e; }
+    if (view.before > 0) { const s = Math.max(0, view.before - 60); text.insertAdjacentHTML('afterbegin', out.slice(s, view.before).map(p => p.html).join('')); view.before = s; }
+    if (view.before > 0 || view.after < out.length) idle(step);
   };
   idle(step);
 }
