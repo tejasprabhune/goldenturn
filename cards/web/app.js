@@ -110,7 +110,7 @@ function params(extra = {}) {
 function setUrl(push, extra) {
   const url = BASE + '?' + params(extra).toString();
   if (url === location.pathname + location.search) return;
-  const st = { view: extra?.doc ? 'doc' : 'search', fromSearch: !!(push && extra?.doc) };
+  const st = { view: extra?.doc ? 'doc' : extra?.card ? 'card' : 'search', fromSearch: !!(push && (extra?.doc || extra?.card)) };
   if (push) history.pushState(st, '', url);
   else history.replaceState(st, '', url);
 }
@@ -134,6 +134,7 @@ async function search(full = false) {
   const key = (full ? 'F' : 'S') + qs;
   const seq = ++state.seq;
   if (state.view === 'doc') closeDoc();
+  if (state.view === 'card') closeCardScreen();
   // The first keystroke after moving somewhere (a document, the home page, back) starts a new
   // history entry; the rest of the typing edits it, so Back skips whole queries, not letters.
   setUrl(state.pushNext);
@@ -237,9 +238,10 @@ function renderCard(c) {
   const body = state.read ? readParas(runs.body || []) : (runs.body || []).map(paraHtml).join('');
   const d = c.doc;
   paneEl.innerHTML = `<div class="acts">
+<button class="ui-button phone" data-act="results">${icon('arrow-left')}Results</button>
 <button class="ui-button primary" data-act="cart">${inCart ? 'In cart' : 'Add to cart'} <kbd>a</kbd></button>
-<button class="ui-button" data-act="download">${icon('arrow-down')}Download card <kbd>d</kbd></button>
-<button class="ui-button" data-act="doc">${icon('file')}Open in document <kbd>&#8679;&crarr;</kbd></button>
+<button class="ui-button" data-act="download" title="Download card">${icon('arrow-down')}<span class="lbl">Download card</span> <kbd>d</kbd></button>
+<button class="ui-button" data-act="doc" title="Open in document">${icon('file')}<span class="lbl">Open in document</span> <kbd>&#8679;&crarr;</kbd></button>
 <button class="ui-button" data-act="data" aria-pressed="${state.data}">Data</button></div>
 <div class="cardbar"><div class="meta"><div class="who">${esc([[d.school, d.team].filter(Boolean).join(' '), d.side, roundOf(d), seasonOf(d.season)].filter(Boolean).join(', '))}</div>
 <div class="where"><span class="path">${esc(c.path.filter(Boolean).join(' > '))}</span></div></div>${zoomControl()}
@@ -308,6 +310,7 @@ async function currentCard() {
 async function act(name) {
   const c = await currentCard();
   if (!c) return;
+  if (name === 'results') { if (history.state?.view === 'card') history.back(); else { closeCardScreen(); setUrl(false); } return; }
   if (name === 'cart') toggleCart(c);
   else if (name === 'download') save(cardsDocx([c]), `${(c.cite || 'card').replace(/[^\w ]+/g, '').trim() || 'card'}.docx`);
   else if (name === 'doc') { setUrl(true, { doc: c.id }); openDoc(c); }
@@ -322,14 +325,31 @@ for (const el of [paneEl, docEl]) {
     const z = ev.target.closest('[data-zoom]');
     if (z) setZoom(z.dataset.zoom === '0' ? 1 : state.zoom * (z.dataset.zoom === '1' ? 1.1 : 1 / 1.1));
     if (ev.target.closest('[data-doc="back"]')) back();
+    if (ev.target.closest('[data-doc="outline"]')) docEl.classList.toggle('show-outline');
+    if (ev.target.classList.contains('outline-scrim')) docEl.classList.remove('show-outline');
   });
 }
 paneEl.addEventListener('pointerover', async ev => {
   if (ev.target.closest('[data-act="doc"]')) { const c = await currentCard(); if (c) docBlocks(c.doc.id); }
 });
+// On a phone the results and the card are separate screens: a tap opens the card as its own
+// history entry, so the Results button and the phone's Back both return to the list.
+const phone = matchMedia('(max-width: 760px)');
+function openCardScreen(id) {
+  state.view = 'card';
+  document.body.classList.add('show-card');
+  setUrl(true, { card: id });
+  paneEl.scrollTop = 0;
+}
+function closeCardScreen() {
+  document.body.classList.remove('show-card');
+  if (state.view === 'card') state.view = 'search';
+}
 resultsEl.addEventListener('click', ev => {
   const row = ev.target.closest('.row');
-  if (row) setFocus(Number(row.dataset.i));
+  if (!row) return;
+  setFocus(Number(row.dataset.i));
+  if (phone.matches) openCardScreen(state.hits[state.focus].id);
 });
 
 // Zoom for card and document text: a pinch on a trackpad (a wheel event with ctrlKey), a pinch in
@@ -473,16 +493,19 @@ async function openDoc(c) {
   const find = (n, i) => { for (const k of n.kids) { if (k.i === i) return k; const f = find(k, i); if (f) return f; } return null; };
   for (let n = find(tree, targetBlock)?.parent; n && n.level; n = n.parent) open.add(n);
   const d = c.doc;
-  docEl.innerHTML = `<nav class="outline">${outlineHtml(tree.kids, open)}</nav><div class="pane" id="docpane">
-<div class="acts"><button class="ui-button" data-doc="back">${icon('arrow-left')}Results <kbd>esc</kbd></button><span class="grow"></span>${zoomControl()}
-<button class="ui-button primary" data-act="cart">Add card to cart <kbd>a</kbd></button>
-<button class="ui-button" data-act="download">${icon('arrow-down')}Download card <kbd>d</kbd></button></div>
+  docEl.classList.remove('show-outline');
+  docEl.innerHTML = `<div class="outline-scrim"></div><nav class="outline">${outlineHtml(tree.kids, open)}</nav><div class="pane" id="docpane">
+<div class="acts"><button class="ui-button" data-doc="back">${icon('arrow-left')}<span class="lbl">Results</span> <kbd>esc</kbd></button>
+<button class="ui-button phone" data-doc="outline">Outline</button><span class="grow"></span>${zoomControl()}
+<button class="ui-button primary" data-act="cart">Add<span class="lbl"> card</span> to cart <kbd>a</kbd></button>
+<button class="ui-button" data-act="download" title="Download card">${icon('arrow-down')}<span class="lbl">Download card</span> <kbd>d</kbd></button></div>
 <p class="ptitle">${esc([[d.school, d.team].filter(Boolean).join(' '), d.side, roundOf(d)].filter(Boolean).join(', '))}</p>
 <div class="crumbs">${esc(seasonOf(d.season))} &nbsp; ${esc(d.path.split('/').pop())}</div>
 <div class="crumbs">${esc(c.path.filter(Boolean).join(' > '))}</div>
 <div class="doc" id="doctext">${out.slice(start, end).map(p => p.html).join('')}</div></div>`;
   $('main').hidden = true;
   docEl.hidden = false;
+  document.body.classList.add('show-doc');
   docEl.querySelector('.target')?.scrollIntoView({ block: 'start' });
   afterPaint(() => window.__lat.doc = (window.__lat.doc || []).concat(performance.now() - t0));
 
@@ -519,9 +542,11 @@ async function openDoc(c) {
   if (targetBlock != null) { mark(targetBlock, false); here?.querySelector('.orow').scrollIntoView({ block: 'center' }); }
 
   nav.addEventListener('click', ev => {
+    if (ev.target.closest('.scrimx')) { docEl.classList.remove('show-outline'); return; }
     const li = ev.target.closest('li');
     if (!li) return;
     if (ev.target.closest('.tw')) { li.classList.toggle('open'); return; }
+    docEl.classList.remove('show-outline');
     const i = Number(li.dataset.b);
     reach(at.get(i));
     document.getElementById('b' + i)?.scrollIntoView({ block: 'start' });
@@ -561,6 +586,7 @@ function closeDoc() {
   state.docCard = null;
   docEl.hidden = true;
   docEl.innerHTML = '';
+  document.body.classList.remove('show-doc');
   $('main').hidden = false;
 }
 
@@ -590,8 +616,11 @@ async function restore() {
     return;
   }
   closeDoc();
+  closeCardScreen();
   state.pushNext = false;
   if (qEl.value) await search(); else renderEmpty();
+  const cardId = Number(p.get('card'));
+  if (cardId) { state.view = 'card'; document.body.classList.add('show-card'); showCard(cardId, false); }
   state.pushNext = true;
 }
 window.addEventListener('popstate', restore);

@@ -117,3 +117,51 @@ td{padding:7px 8px;border-bottom:1px solid var(--ui-surface)}td.n,th.n{text-alig
 .drawer footer{padding:14px 22px 20px;border-top:1px solid var(--ui-line);display:grid;gap:10px}
 .full{justify-content:center}
 [hidden]{display:none!important}
+
+/* Phones and small tablets: one column. Results and the card are separate screens, the filters
+   scroll sideways in one row, the document's outline is a panel opened from its toolbar, and
+   card text keeps CardMirror's sizes (pinch to zoom). Touch targets are 44 px. */
+.phone,.outline-scrim{display:none}
+@media (pointer: coarse){
+  :root{--ui-control-height:44px}
+  kbd{display:none}
+  .rhead span:last-child{display:none}
+}
+@media (max-width: 760px){
+  html,body{height:100dvh}
+  .top{grid-template-columns:1fr auto;gap:8px 12px;padding:10px 14px}
+  .top .q{grid-column:1 / -1;grid-row:2;height:44px}
+  .top .q .hint{display:none}
+  .mark{font-size:26px}
+  .bar{flex-wrap:nowrap;overflow-x:auto;padding:8px 14px;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+  .bar::-webkit-scrollbar{display:none}
+  .bar>*{flex:none}
+  .main{grid-template-columns:1fr}
+  .results{border-right:0}
+  .row{padding:12px 14px}
+  .rhead{padding:10px 14px 8px}
+  .pane{padding:0 14px 40px}
+  #pane{display:none}
+  body.show-card .results{display:none}
+  body.show-card .bar,body.show-doc .bar{display:none}
+  body.show-card #pane{display:block}
+  .acts{padding:10px 0;margin-top:0;top:0;gap:6px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
+  .acts::-webkit-scrollbar{display:none}
+  .acts .lbl{display:none}
+  .phone{display:inline-flex}
+  .zoom{display:none}
+  .cardbar{flex-wrap:wrap}
+  .cardbar .meta{flex-basis:100%}
+  .card,.doc{overflow-wrap:anywhere}
+  .stats{grid-template-columns:repeat(2,1fr)}
+  .stats div:nth-child(3){border-left:0}
+  .stats div:nth-child(n+3){border-top:1px solid var(--ui-line)}
+  table{font-size:13px}
+  .docmain{grid-template-columns:1fr}
+  .outline{position:fixed;top:0;bottom:0;left:0;width:min(86vw,340px);background:#fff;z-index:30;border-right:1px solid var(--ui-line);display:none;padding-top:16px}
+  .docmain.show-outline .outline{display:block}
+  .docmain.show-outline .outline-scrim{display:block;position:fixed;inset:0;background:rgba(0,0,0,.25);z-index:29}
+  #docpane{padding:0 14px 40px}
+  .ptitle{font-size:20px}
+  .drawer{width:100%}
+}
