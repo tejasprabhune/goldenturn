@@ -1,0 +1,127 @@
+# Realistic queries, one per line: shorthand, arguments, authors, topic words and phrases.
+cap k
+afropess
+extinction
+heg good
+heg bad
+wilderson
+states cp
+condo bad
+t usfg
+fw
+settler colonialism
+setcol k
+baudrillard
+psychoanalysis
+biopolitics
+security k
+fem ir
+queer theory
+nuclear war
+nuke war escalation
+china war
+taiwan
+russia
+iran
+india pakistan
+ai arms race
+warming
+climate change extinction
+econ collapse
+dedev
+degrowth
+growth good
+politics da
+midterms
+elections
+trump
+executive order
+schedule f
+unitary executive
+civil service
+collective bargaining
+unions good
+labor movement
+federal workers
+nlra
+supreme court
+court packing
+presidential powers
+impoundment
+congress
+agency capture
+regulation good
+administrative state
+deregulation
+inflation
+recession
+dollar heg
+trade war
+tariffs
+sanctions
+arms sales
+deterrence
+nato
+alliances
+primacy
+restraint
+multipolarity
+spark
+wipeout
+death good
+util
+deontology
+consequentialism
+ontology
+social death
+antiblackness
+black optimism
+abolition
+prison abolition
+police
+reform bad
+reformism
+the alt
+perm do both
+perm double bind
+alt fails
+alt causes extinction
+no link
+link turn
+case outweighs
+fiat
+ballot
+role of the ballot
+debate good
+debate bad
+switch side debate
+clash
+fairness
+limits
+ground
+education
+topicality
+reasonability
+competing interpretations
+disclosure
+pics bad
+international fiat
+50 state fiat
+consult cp
+process cp
+agent cp
+courts cp
+advantage cp
+solvency deficit
+turns case
+impact calc
+probability
+timeframe
+magnitude
+moynihan
+stansbury
+kotz
+fraser
+ord
+kemp
+torres

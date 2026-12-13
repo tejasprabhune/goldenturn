@@ -1,0 +1,167 @@
+@import url('ui/tokens.css');
+@import url('ui/controls.css');
+@font-face{font-family:'UI Sans';src:url('fonts/UISans-Regular.woff2') format('woff2');font-weight:400;font-display:swap}
+@font-face{font-family:'UI Sans';src:url('fonts/UISans-Bold.woff2') format('woff2');font-weight:600 700;font-display:swap}
+@font-face{font-family:'PP Editorial New';src:url('https://goldenturn.org/fonts/PPEditorialNew-Ultralight.woff2') format('woff2');font-weight:100 500;font-display:swap}
+@font-face{font-family:'JetBrains Mono';src:url('fonts/JetBrainsMono-Regular.woff2') format('woff2');font-weight:400;font-display:swap}
+/* The design system's tokens, on a white page: card text is CardMirror's, the controls are web/ui's. */
+:root{--ui-paper:#fff;--card:Calibri,Carlito,'Helvetica Neue',sans-serif;--soft:#f7f7f8;--box:#333;--c1:#0891b2;--c2:#d97706;--grid:#dcdcd8;--z:1}
+*{box-sizing:border-box}
+html,body{margin:0;background:#fff;height:100%}
+body{font:400 var(--ui-text-base)/1.45 var(--ui-font);letter-spacing:var(--ui-tracking);color:var(--ui-ink);font-variant-numeric:tabular-nums;display:flex;flex-direction:column}
+kbd{font:11px/1 var(--ui-mono);padding:2px 4px;border:1px solid var(--ui-line);border-radius:3px;color:var(--ui-quiet);letter-spacing:0}
+.ui-button{display:inline-flex;align-items:center;gap:var(--ui-icon-gap);white-space:nowrap;height:var(--ui-control-height)}
+.ui-button.primary kbd{color:#c9cacc;border-color:#5a5c61}
+.ui-button[aria-pressed="true"]{background:var(--ui-selected)}
+.icon-btn{display:inline-grid;place-items:center;width:28px;height:28px;border:0;border-radius:var(--ui-control-radius);background:transparent;color:var(--ui-ink);cursor:pointer;padding:0}
+.icon-btn:hover{background:var(--ui-surface)}
+.top{display:grid;grid-template-columns:auto 1fr auto;gap:24px;align-items:center;padding:14px 28px;border-bottom:1px solid var(--ui-line)}
+/* The name: goldenturn's wordmark (PP Editorial New, ultralight, gold with an ink edge) and the
+   product after it as live text at the same size in quiet ink, sharing its baseline, a word
+   space apart, the way a product name follows a logo. */
+.mark{display:inline-flex;align-items:baseline;gap:.28em;font-size:30px;line-height:1;text-decoration:none;white-space:nowrap}
+.mark .wordmark{font-family:'PP Editorial New',Georgia,serif;font-weight:300;color:#fdd85d;letter-spacing:-.02em;text-shadow:.5px 0 0 #17150f,-.5px 0 0 #17150f,0 .5px 0 #17150f,0 -.5px 0 #17150f}
+.mark .product{font-family:var(--ui-font);font-size:1em;color:var(--ui-quiet);letter-spacing:var(--ui-tracking-head)}
+.q{display:flex;align-items:center;gap:10px;height:40px;padding:0 12px;border:1px solid var(--ui-line);border-radius:var(--ui-control-radius)}
+.q:focus-within{border-color:var(--ui-focus)}
+.q .ui-icon{color:var(--ui-quiet)}
+.q input{all:unset;flex:1;font-size:16px;letter-spacing:var(--ui-tracking)}
+.q .hint{color:var(--ui-quiet);font-size:var(--ui-text-small)}
+.count{color:var(--ui-quiet)}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px 28px;border-bottom:1px solid var(--ui-line)}
+.bar .ui-select{width:auto}
+.reading{display:inline-flex;align-items:center;gap:6px;height:var(--ui-control-height);padding:0 6px 0 12px;border-radius:var(--ui-control-radius);background:var(--ui-surface)}
+.main{display:grid;grid-template-columns:minmax(420px,560px) 1fr;flex:1;min-height:0}
+.results{border-right:1px solid var(--ui-line);overflow:auto}
+.rhead{display:flex;justify-content:space-between;align-items:center;padding:10px 20px 8px 28px;color:var(--ui-quiet);font-size:var(--ui-text-small)}
+.row{display:block;padding:12px 20px 12px 28px;border-bottom:1px solid var(--ui-surface);cursor:pointer}
+.row.focus{background:var(--soft)}
+.where{display:flex;gap:12px;font-size:var(--ui-text-small);color:var(--ui-quiet);margin-bottom:2px;min-width:0}
+.where .path{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.where .team{flex:none;color:var(--ui-ink)}
+.row .tag{font:700 13pt/1.2 var(--card)}
+.row .cite{font:11pt/1.3 var(--card);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:3px}
+.row .cite b{font-size:13pt}
+.row .snip{font:11pt/1.3 var(--card);margin-top:4px;max-height:2.6em;overflow:hidden}
+.row .snip .s{text-decoration:underline}
+.pane{overflow:auto;padding:18px 36px 60px}
+#docpane{overflow-anchor:none}
+.acts{display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding:18px 0 14px;margin-top:-18px;position:sticky;top:-18px;background:#fff;z-index:2}
+.cardbar{display:flex;align-items:center;gap:12px;margin-bottom:6px}
+.cardbar .meta{flex:1;min-width:0}
+.grow{flex:1}
+.ui-segments{display:inline-flex;height:var(--ui-control-height);border:1px solid var(--ui-line);border-radius:var(--ui-control-radius);overflow:hidden}
+.ui-segments button{all:unset;padding:0 12px;color:var(--ui-quiet);cursor:pointer;display:inline-flex;align-items:center}
+.ui-segments button[aria-pressed="true"]{background:var(--ui-selected);color:var(--ui-ink)}
+.zoom{display:inline-flex;align-items:center;gap:2px}
+.zoom output{min-width:44px;text-align:center;font-size:var(--ui-text-small);color:var(--ui-quiet);cursor:pointer}
+.empty{color:var(--ui-quiet);padding:40px 28px}
+.who{font-size:var(--ui-text-small);color:var(--ui-ink);margin-bottom:2px}
+/* card text: CardMirror's default display, with the docx's own run sizes; pinch scales it */
+.card,.doc{font:11pt/1.3 var(--card);color:#000;max-width:900px;zoom:var(--z);letter-spacing:0}
+.card .ptag{font-weight:700;font-size:13pt;line-height:1.2;margin:4px 0}
+.card p,.doc p{margin:0}
+.u{text-decoration:underline}
+.e{font-weight:700;text-decoration:underline;border:1pt solid var(--box)}
+.cr{font-weight:700;font-size:13pt}
+.b{font-weight:700}
+.card.read p{display:inline}
+.doc h1{font-size:26pt;line-height:1.2;font-weight:700;text-align:center;border:2.25pt solid var(--box);padding:.5rem 1rem;margin:1.5rem 0 .75rem}
+.doc h2{font-size:22pt;line-height:1.2;font-weight:700;text-align:center;text-decoration:underline double;margin:1.25rem 0 .5rem}
+.doc h3{font-size:16pt;line-height:1.2;font-weight:700;text-align:center;text-decoration:underline;margin:1rem 0 .5rem}
+.doc h4{font-size:13pt;line-height:1.2;font-weight:700;margin:.75rem 0 .25rem}
+.doc .target{background:var(--soft);padding:8px 14px 10px;margin:4px -14px;border-radius:6px}
+.doc .target h4{margin-top:0}
+.docmain{display:grid;grid-template-columns:280px 1fr;flex:1;min-height:0}
+/* The outline, as CardMirror's navigation: a tree of pockets, hats, blocks and card tags. */
+.outline{overflow:auto;border-right:1px solid var(--ui-line);padding:12px 10px 40px 12px;font-size:var(--ui-text-small)}
+.outline ul{list-style:none;margin:0;padding:0}
+.outline li>ul{display:none;padding-left:14px}
+.outline li.open>ul{display:block}
+.orow{display:flex;align-items:center;gap:2px;height:26px;padding-right:6px;border-radius:4px;cursor:pointer}
+.orow:hover{background:var(--ui-surface)}
+.outline li.here>.orow{background:var(--ui-selected)}
+.tw{flex:none;display:inline-grid;place-items:center;width:18px;height:18px;padding:0;border:0;background:none;color:var(--ui-quiet);cursor:pointer}
+.tw .ui-icon{width:14px;height:14px;transform:rotate(-90deg)}
+.outline li.open>.orow .tw .ui-icon{transform:none}
+.otext{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.o1>.orow{font-weight:600;color:var(--ui-ink)}
+.o2>.orow{font-weight:600}
+.o3>.orow{color:var(--ui-ink)}
+.o4>.orow{color:var(--ui-quiet)}
+.doc h1,.doc h2,.doc h3,.doc .dc{scroll-margin-top:84px}
+.crumbs{font-size:var(--ui-text-small);color:var(--ui-quiet);margin-bottom:4px}
+.ptitle{font-size:var(--ui-text-title);margin:0 0 4px;letter-spacing:var(--ui-tracking-head);font-weight:400}
+/* Data panel: one chart, a legend with totals, ink text, two dashed gridlines */
+.data{margin-top:24px;border-top:1px solid var(--ui-line);padding-top:18px;max-width:900px}
+.data h3{font:400 var(--ui-text-base) var(--ui-font);margin:0 0 10px}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);border:1px solid var(--ui-line);background:var(--ui-panel);border-radius:6px;margin:0 0 22px}
+.stats div{padding:9px 14px;border-left:1px solid var(--ui-line)}.stats div:first-child{border-left:0}
+.stats dt{font-size:var(--ui-text-small);color:var(--ui-quiet)}.stats dd{margin:0;font-size:20px;line-height:26px}
+.legend{display:flex;gap:20px;list-style:none;margin:0 0 6px;padding:0;font-size:var(--ui-text-small)}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;vertical-align:-1px}
+.chart{position:relative}.chart svg{display:block;width:100%;height:auto}
+.tip{position:absolute;pointer-events:none;background:#fff;border:1px solid var(--ui-line);border-radius:6px;padding:6px 9px;font-size:var(--ui-text-small)}
+.tip i{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:6px}
+table{border-collapse:collapse;width:100%;font-size:14px;margin-top:20px}
+th{font-weight:400;color:var(--ui-quiet);text-align:left;font-size:var(--ui-text-small);padding:6px 8px;border-bottom:1px solid var(--ui-line)}
+td{padding:7px 8px;border-bottom:1px solid var(--ui-surface)}td.n,th.n{text-align:right}
+.pill{display:inline-block;margin-left:8px;padding:0 6px;border-radius:4px;background:var(--ui-surface);font-size:var(--ui-text-small);line-height:20px}
+/* cart */
+.scrim{position:fixed;inset:0;background:rgba(0,0,0,.25)}
+.drawer{position:fixed;top:0;right:0;bottom:0;width:500px;max-width:100%;background:#fff;border-left:1px solid var(--ui-line);display:flex;flex-direction:column}
+.drawer header{display:flex;align-items:center;justify-content:space-between;padding:16px 22px 8px}
+.drawer .list{flex:1;overflow:auto;padding:0 22px}
+.item{display:grid;grid-template-columns:1fr 28px;gap:10px;padding:9px 0;border-bottom:1px solid var(--ui-surface);align-items:start}
+.item .tag{font:700 13pt/1.2 var(--card)}.item .cite{font:11pt/1.3 var(--card);margin-top:2px}.item .cite b{font-size:13pt}
+.drawer footer{padding:14px 22px 20px;border-top:1px solid var(--ui-line);display:grid;gap:10px}
+.full{justify-content:center}
+[hidden]{display:none!important}
+
+/* Phones and small tablets: one column. Results and the card are separate screens, the filters
+   scroll sideways in one row, the document's outline is a panel opened from its toolbar, and
+   card text keeps CardMirror's sizes (pinch to zoom). Touch targets are 44 px. */
+.phone,.outline-scrim{display:none}
+@media (pointer: coarse){
+  :root{--ui-control-height:44px}
+  kbd{display:none}
+  .rhead span:last-child{display:none}
+}
+@media (max-width: 760px){
+  html,body{height:100dvh}
+  .top{grid-template-columns:1fr auto;gap:8px 12px;padding:10px 14px}
+  .top .q{grid-column:1 / -1;grid-row:2;height:44px}
+  .top .q .hint{display:none}
+  .mark{font-size:26px}
+  .bar{flex-wrap:nowrap;overflow-x:auto;padding:8px 14px;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+  .bar::-webkit-scrollbar{display:none}
+  .bar>*{flex:none}
+  .main{grid-template-columns:1fr}
+  .results{border-right:0}
+  .row{padding:12px 14px}
+  .rhead{padding:10px 14px 8px}
+  .pane{padding:0 14px 40px}
+  #pane{display:none}
+  body.show-card .results{display:none}
+  body.show-card .bar,body.show-doc .bar{display:none}
+  body.show-card #pane{display:block}
+  .acts{padding:10px 0;margin-top:0;top:0;gap:6px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
+  .acts::-webkit-scrollbar{display:none}
+  .acts .lbl{display:none}
+  .phone{display:inline-flex}
+  .zoom{display:none}
+  .cardbar{flex-wrap:wrap}
+  .cardbar .meta{flex-basis:100%}
+  .card,.doc{overflow-wrap:anywhere}
+  .stats{grid-template-columns:repeat(2,1fr)}
+  .stats div:nth-child(3){border-left:0}
+  .stats div:nth-child(n+3){border-top:1px solid var(--ui-line)}
+  table{font-size:13px}
+  .docmain{grid-template-columns:1fr}
+  .outline{position:fixed;top:0;bottom:0;left:0;width:min(86vw,340px);background:#fff;z-index:30;border-right:1px solid var(--ui-line);display:none;padding-top:16px}
+  .docmain.show-outline .outline{display:block}
+  .docmain.show-outline .outline-scrim{display:block;position:fixed;inset:0;background:rgba(0,0,0,.25);z-index:29}
+  #docpane{padding:0 14px 40px}
+  .ptitle{font-size:20px}
+  .drawer{width:100%}
+}
