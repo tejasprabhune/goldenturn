@@ -1,0 +1,9 @@
+# Teams that count as top teams whatever their elim score: caselist, school, team.
+# Everyone else qualifies by elim score (see build.py, top_teams).
+ndtceda26 Emory GaYo
+ndtceda25 Emory GaSo
+ndtceda26 Michigan BaSo
+ndtceda26 Michigan EsSh
+ndtceda26 Michigan ChSh
+ndtceda25 Michigan BaPa
+ndtceda25 Michigan ShSh

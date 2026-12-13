@@ -1,0 +1,50 @@
+# Debate shorthand: a query word on the left also matches the words on the right, scored a
+# little below an exact match. Several shorthands can share a line, separated by commas.
+# This is the hand-written seed; the plan is to grow it from clustered heading names.
+
+k, kritik, kritiks = kritik critique criticism
+cap = capitalism capitalist
+neolib = neoliberalism neoliberal
+afropess, afropessimism, afro-pess = afropessimism antiblackness wilderson
+pess = pessimism afropessimism
+setcol, set col, settlerism = settler colonialism colonial
+antiblackness = antiblackness afropessimism
+fem = feminism feminist
+queerpess = queer pessimism
+psycho, psychoanalysis = psychoanalysis lacan
+bio, biopol = biopolitics biopower
+baudy = baudrillard
+nietzsche = nietzsche ressentiment
+deleuze = deleuze guattari
+heg = hegemony primacy
+ir = international relations
+da, disad, disads = disadvantage
+cp, cps = counterplan
+pic, pics = counterplan
+t = topicality topical
+fw = framework
+usfg = federal government
+condo = conditionality conditional
+perm, perms = permutation
+alt = alternative
+adv, advantage = advantage
+impx, impact = impact
+uq, uniq = uniqueness
+ext = extinction
+xo, eo = executive order
+scotus = supreme court
+ptx = politics election midterms
+econ = economy economic recession
+nuke, nukes = nuclear
+prolif = proliferation
+warming = warming climate
+ai = artificial intelligence
+cyber = cyberattack cyber
+china = china prc beijing
+russia = russia moscow putin
+dems = democrats
+gop = republicans
+aff = affirmative
+neg = negative
+ov = overview
+at, a2 = answer
