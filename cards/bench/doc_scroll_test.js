@@ -4,7 +4,7 @@ const { chromium } = require('playwright');
 (async () => {
   const b = await chromium.launch(); const p = await b.newPage({ viewport: { width: 1440, height: 900 } });
   const cdp = await p.context().newCDPSession(p);
-  await p.goto('http://localhost:8080/');
+  await p.goto(process.argv[2] || 'http://localhost:8080/');
   await p.locator('#q').pressSequentially('Trump has abolished federal collective bargaining rights militant unitary', { delay: 10 });
   await p.waitForTimeout(500); await p.keyboard.press('Enter'); await p.waitForTimeout(500);
   await cdp.send('Emulation.setCPUThrottlingRate', { rate: 6 });
